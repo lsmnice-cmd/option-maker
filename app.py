@@ -1,9 +1,22 @@
 # -*- coding: utf-8 -*-
 """
-신화 업무 도구 통합 앱  v1.9
+신화 업무 도구 통합 앱  v2.1
  - 거래처원장 비교 (서식 자동 인식 · 일자별 대조)
  - 상품 중량 및 옵션가 자동 생성기
  - 배송 달력 배너 생성기
+
+[v2.1 변경사항]
+ · 어긋난 행 안내 — 기준가와 맞지 않는 행을 품목·중량·현재 옵션가·맞는 옵션가·차이 표로 보여주고
+   [어긋난 n행을 기준가에 맞춰 고치기] 버튼 한 번으로 전부 수정.
+ · 품목별 kg단가 한 번에 수정 — 파일별 탭 상단에 품목/현재 단가/새 단가 표를 두고
+   [단가 일괄 적용] 한 번으로 여러 품목의 옵션명 단가 표기와 옵션가를 동시에 변경.
+   기준가를 바꾸면 본 상품(1kg·옵션가 0) 품목의 새 단가가 자동 제안됨.
+
+[v2.0 변경사항]
+ · 기준가 자동 감지를 모든 파일·모든 행으로 확장 — 옵션가 0인 행이 없어도
+   '중량×단가−옵션가' 역산으로 기준가를 읽어 채움 (메인/추가상품 어느 쪽만 올려도 됨).
+ · 두 파일의 기준가가 서로 다르거나, 한 파일 안에 다른 기준가로 계산된 행이 섞여 있으면 경고.
+ · [🔍 파일에서 기준가 다시 읽기] 버튼 추가.
 
 [v1.9 변경사항]
  · 전부 품절인 품목이 통째로 사라지던 문제 수정 — 품절 정리(버튼/전체 재계산/품목별 적용) 때
@@ -70,7 +83,7 @@ import os
 import shutil
 import sys
 
-APP_VERSION = "v1.9"
+APP_VERSION = "v2.1"
 
 
 def _archive_old_versions():
@@ -789,6 +802,74 @@ def recalc_all_options(df, col_item, col_weight, base_price, file_format):
     return out, changed, skipped
 
 
+def list_mismatch(df, col_item, col_weight, base_price, file_format):
+    """기준가와 어긋난 행을 표로 돌려준다. (품목·중량·현재 옵션가·맞는 옵션가·차이)"""
+    rows = []
+    if df is None or df.empty:
+        return pd.DataFrame(rows)
+    old = pd.to_numeric(df.get('옵션가'), errors='coerce')
+    for idx, row in df.iterrows():
+        unit, _ = extract_unit_price(row[col_item], file_format)
+        if unit is None:
+            continue
+        want = calc_option_price(extract_num(row[col_weight]), unit, base_price)
+        cur = old.loc[idx]
+        if pd.isna(cur) or int(cur) != want:
+            cur_v = 0 if pd.isna(cur) else int(cur)
+            rows.append({'품목': str(row[col_item]), '중량': str(row[col_weight]).replace('\n', ' '),
+                         'kg단가': unit, '현재 옵션가': cur_v, '맞는 옵션가': want,
+                         '차이': want - cur_v})
+    return pd.DataFrame(rows)
+
+
+def item_unit_table(df, col_item, col_weight, file_format, base_price, old_base):
+    """품목별 kg단가 표 (일괄 수정용). 기준가 역할을 하는 1kg 품목은 새 기준가를 제안한다."""
+    rows = []
+    for name in df[col_item].dropna().unique():
+        unit, _ = extract_unit_price(name, file_format)
+        sub = df[df[col_item] == name]
+        n = len(sub)
+        is_base_item = False
+        if unit is not None:
+            # 중량 1kg 행이 있고 단가가 (이전) 기준가와 같으면 '본 상품' 행으로 본다
+            ws_ = sub[col_weight].apply(extract_num)
+            if (abs(ws_ - 1.0) < 1e-6).any() and old_base and unit == old_base:
+                is_base_item = True
+        suggest = base_price if (is_base_item and base_price != unit) else (unit or 0)
+        rows.append({'품목': str(name), '행수': n, '현재 kg단가': unit or 0,
+                     '새 kg단가': int(suggest), '비고': ('본 상품(기준가와 같아야 함)' if is_base_item else '')})
+    return pd.DataFrame(rows)
+
+
+def apply_unit_prices(ws, edit_df, base_price):
+    """단가 표에서 바뀐 품목들의 kg단가를 한 번에 적용 (옵션명 단가 표기 치환 + 옵션가 재계산)."""
+    df = ws['processed_data'].copy()
+    col_item, col_weight = ws['col_item'], ws['col_weight']
+    fmt = ws['file_format']
+    changed = []
+    for _, r in edit_df.iterrows():
+        name, new_unit = str(r['품목']), int(r['새 kg단가'])
+        cur_unit, cur_str = extract_unit_price(name, fmt)
+        if new_unit <= 0 or cur_unit == new_unit:
+            continue
+        if cur_str:
+            new_str = f"kg{new_unit}" if cur_str.lower().startswith('kg') else f"{new_unit}원"
+            new_name = name.replace(cur_str, new_str)
+        else:
+            new_name = name
+        mask = df[col_item] == name
+        df.loc[mask, '옵션가'] = [calc_option_price(extract_num(w), new_unit, base_price)
+                                for w in df.loc[mask, col_weight]]
+        df.loc[mask, col_item] = new_name
+        changed.append((name, cur_unit, new_unit, int(mask.sum())))
+    if changed:
+        ws['history'].append(ws['processed_data'].copy())
+        ws['processed_data'] = df
+        ws['applied_base_price'] = base_price
+        ws['reset_counter'] += 1
+    return changed
+
+
 def count_mismatch(df, col_item, col_weight, base_price, file_format):
     """현재 기준가로 계산했을 때 옵션가가 어긋나는 행 수."""
     if df is None or df.empty:
@@ -847,27 +928,68 @@ def show_flash(ws):
 
 def detect_base_price(df, col_item, col_weight, file_format):
     """
-    메인 상품 파일에서 기준가를 추정한다.
-    옵션가가 0인 행은 '중량 × 단가 = 기준가' 이므로, 그런 행에서 역산한 값 중 가장 많은 값을 돌려준다.
-    → (기준가, 근거 품목명) / 못 찾으면 (None, "")
+    파일의 모든 행에서 기준가를 역산한다.
+      옵션가 = 중량 × 단가 − 기준가  →  기준가 = 중량 × 단가 − 옵션가  (10원 절삭 오차 ±10원)
+    행마다 역산한 값을 100원 단위로 반올림해 가장 많이 나온 값을 채택한다.
+    옵션가 0인 행(메인 1kg 등)이 있으면 그 행이 근거 설명에 우선 표시된다.
+    → dict(base, n_ok, n_total, why, spread)  /  못 찾으면 None
+       · n_ok   : 채택값과 일치한 행 수,  n_total : 단가를 읽을 수 있었던 행 수
+       · spread : 다른 값으로 역산된 {기준가: 행수}  (옛 기준가로 계산된 행이 섞여 있으면 여기 나타남)
     """
     if df is None or df.empty or '옵션가' not in df.columns:
-        return None, ""
-    cand = {}
+        return None
+    cand, zero_row = {}, {}
     for _, row in df.iterrows():
         opt = pd.to_numeric(row['옵션가'], errors='coerce')
-        if pd.isna(opt) or int(opt) != 0:
-            continue
         unit, _ = extract_unit_price(row[col_item], file_format)
         w = extract_num(row[col_weight])
-        if unit is None or w <= 0:
+        if pd.isna(opt) or unit is None or w <= 0:
             continue
-        bp = int(round(w * unit / 10) * 10)
-        cand.setdefault(bp, []).append(str(row[col_item]))
+        raw = w * unit - float(opt)
+        bp = int(round(raw / 100.0) * 100)
+        if bp <= 0:
+            continue
+        cand[bp] = cand.get(bp, 0) + 1
+        if int(opt) == 0 and bp not in zero_row:
+            zero_row[bp] = str(row[col_item])
     if not cand:
-        return None, ""
-    bp = max(cand, key=lambda k: len(cand[k]))
-    return bp, cand[bp][0]
+        return None
+    base = max(cand, key=lambda k: cand[k])
+    n_total = sum(cand.values())
+    if base in zero_row:
+        why = f"'{zero_row[base]}' 행의 옵션가가 0 → 중량×단가 = {base:,}원"
+    else:
+        why = f"중량×단가−옵션가 역산, {n_total}행 중 {cand[base]}행이 {base:,}원으로 일치"
+    spread = {k: v for k, v in cand.items() if k != base}
+    return dict(base=base, n_ok=cand[base], n_total=n_total, why=why, spread=spread)
+
+
+def detect_base_from_workspaces(ws_map):
+    """올라온 모든 파일에서 기준가를 감지해 합친다. → (기준가 or None, 안내문, 경고문 목록)"""
+    results = {}
+    for slot, ws in ws_map.items():
+        if ws['processed_data'] is None:
+            continue
+        r = detect_base_price(ws['processed_data'], ws['col_item'], ws['col_weight'],
+                              ws['file_format'])
+        if r:
+            results[slot] = r
+    if not results:
+        return None, "", []
+    # 메인 파일 우선, 없으면 일치 행이 많은 쪽
+    pick = 'main' if 'main' in results else max(results, key=lambda k: results[k]['n_ok'])
+    base = results[pick]['base']
+    note = f"{SLOT_META[pick]['title']}에서 자동 감지 — {results[pick]['why']}"
+    warns = []
+    for slot, r in results.items():
+        if r['base'] != base:
+            warns.append(f"{SLOT_META[slot]['title']}은 기준가 **{r['base']:,}원**으로 계산되어 있습니다 "
+                         f"(채택한 {base:,}원과 다름 — 예전 기준가로 만든 파일일 수 있으니 재계산 후 올리세요).")
+        elif r['spread']:
+            others = ", ".join(f"{k:,}원 {v}행" for k, v in sorted(r['spread'].items(), key=lambda kv: -kv[1])[:3])
+            warns.append(f"{SLOT_META[slot]['title']}에 다른 기준가로 계산된 행이 섞여 있습니다: {others}. "
+                         "재계산하면 전부 맞춰집니다.")
+    return base, note, warns
 
 
 # ── 작업 공간(파일 슬롯) ─────────────────────────────────────
@@ -882,7 +1004,7 @@ SLOT_META = {
 def new_workspace():
     return dict(processed_data=None, last_file_id=None, col_item=None, col_weight=None,
                 history=[], last_selected_item=None, reset_counter=0, file_format=None,
-                applied_base_price=None, src_name='', flash=[])
+                applied_base_price=None, src_name='', flash=[], loaded_base=None)
 
 
 def load_option_file(uploaded_file):
@@ -942,6 +1064,8 @@ def handle_upload(slot, uploaded_file):
     if ws['last_file_id'] == fid:
         return False
     df, col_name, col_weight, fmt = load_option_file(uploaded_file)
+    det = detect_base_price(df, col_name, col_weight, fmt)
+    ws['loaded_base'] = det['base'] if det else None
     ws.update(processed_data=df, col_item=col_name, col_weight=col_weight, file_format=fmt,
               last_file_id=fid, history=[], last_selected_item=None,
               applied_base_price=None, src_name=uploaded_file.name)
@@ -1093,6 +1217,43 @@ def render_recalc(slot, ws, base_price, auto, drop_soldout_on_recalc):
             head = " / ".join(real_skipped[:4])
             more = f" 외 {len(real_skipped) - 4}개" if len(real_skipped) > 4 else ""
             st.warning(f"⚠️ 품목명에서 kg단가를 읽지 못해 건드리지 않은 품목: {head}{more}")
+
+
+def render_unit_bulk(slot, ws, base_price):
+    """품목별 kg단가 한눈에 보고 한 번에 수정."""
+    meta = SLOT_META[slot]
+    df = ws['processed_data']
+    old_base = ws.get('loaded_base') or ws.get('applied_base_price')
+    table = item_unit_table(df, ws['col_item'], ws['col_weight'], ws['file_format'],
+                            base_price, old_base)
+    n_sugg = int((table['새 kg단가'] != table['현재 kg단가']).sum())
+    label = f"🧾 {meta['title']} — 품목별 kg단가 한 번에 수정"
+    if n_sugg:
+        label += f"  ⚠️ 기준가에 맞춰 바꿔야 할 품목 {n_sugg}개"
+    with st.expander(label, expanded=bool(n_sugg)):
+        st.caption("'새 kg단가' 칸을 고친 뒤 아래 버튼을 누르면 해당 품목의 옵션명 단가 표기와 "
+                   "옵션가가 한 번에 바뀝니다. 본 상품(1kg, 옵션가 0) 행은 기준가와 같아야 하므로 "
+                   "기준가를 바꾸면 자동으로 새 값이 제안됩니다.")
+        edited = st.data_editor(
+            table, hide_index=True, use_container_width=True,
+            key=f"{slot}_unit_editor_{ws['reset_counter']}",
+            column_config={
+                '품목': st.column_config.TextColumn(disabled=True),
+                '행수': st.column_config.NumberColumn(disabled=True),
+                '현재 kg단가': st.column_config.NumberColumn(disabled=True, format="%d"),
+                '새 kg단가': st.column_config.NumberColumn(min_value=0, step=100, format="%d"),
+                '비고': st.column_config.TextColumn(disabled=True),
+            })
+        if st.button(f"💾 {meta['title']} 단가 일괄 적용", key=f"{slot}_unit_apply",
+                     type="primary" if n_sugg else "secondary", use_container_width=True):
+            changed = apply_unit_prices(ws, edited, base_price)
+            if not changed:
+                st.info("바뀐 단가가 없습니다.")
+            else:
+                lines = [f"· {n} : {a:,} → {b:,}원 ({c}행)" for n, a, b, c in changed]
+                flash(ws, 'success', f"💾 {meta['title']} 단가 {len(changed)}개 품목 일괄 적용  \n"
+                      + "  \n".join(lines))
+                st.rerun()
 
 
 def render_item_editor(slot, ws, base_price):
@@ -1263,11 +1424,26 @@ def build_xls_bytes(export_df):
 def render_result(slot, ws, base_price):
     """검산 + 미리보기 + 다운로드 (슬롯별)."""
     meta = SLOT_META[slot]
+    show_flash(ws)
     mismatch = count_mismatch(ws['processed_data'], ws['col_item'], ws['col_weight'],
                               base_price, ws['file_format'])
     if mismatch:
-        st.warning(f"⚠️ {meta['title']}: 기준가({base_price:,}원)와 어긋난 행 **{mismatch:,}건** — "
-                   "위의 [🔁 전체 다시 계산]을 눌러 주세요.")
+        st.warning(f"⚠️ {meta['title']}: 기준가({base_price:,}원)와 어긋난 행 **{mismatch:,}건**")
+        bad = list_mismatch(ws['processed_data'], ws['col_item'], ws['col_weight'],
+                            base_price, ws['file_format'])
+        st.dataframe(bad.style.format({'kg단가': '{:,}', '현재 옵션가': '{:,}',
+                                       '맞는 옵션가': '{:,}', '차이': '{:+,}'}),
+                     hide_index=True, use_container_width=True,
+                     height=min(400, 40 + 35 * len(bad)))
+        if st.button(f"✅ {meta['title']} 어긋난 {mismatch}행을 기준가에 맞춰 고치기",
+                     key=f"fix_{slot}", type="primary", use_container_width=True):
+            ws['history'].append(ws['processed_data'].copy())
+            new_df, changed, _ = recalc_all_options(ws['processed_data'], ws['col_item'],
+                                                    ws['col_weight'], base_price, ws['file_format'])
+            ws['processed_data'] = new_df
+            ws['applied_base_price'] = base_price
+            flash(ws, 'success', f"✅ {meta['title']}: {changed}행을 기준가 {base_price:,}원에 맞춰 고쳤습니다.")
+            st.rerun()
     else:
         st.success(f"✅ {meta['title']}: 모든 행이 기준가({base_price:,}원) 기준으로 정확합니다.")
 
@@ -1306,6 +1482,7 @@ def run_option():
     ss.setdefault('auto_recalc', True)
     ss.setdefault('drop_soldout', True)
     ss.setdefault('bp_detect_note', '')
+    ss.setdefault('bp_detect_warns', [])
 
     st.title("⚖️ 상품 중량 및 옵션가 자동 생성기")
     st.caption("메인 상품 파일과 추가상품 파일을 함께 올리면 **같은 기준가**로 두 파일을 한 번에 "
@@ -1321,7 +1498,7 @@ def run_option():
 
     try:
         new_main = handle_upload('main', f_main)
-        handle_upload('supp', f_supp)
+        new_supp = handle_upload('supp', f_supp)
     except Exception as e:
         st.error(f"파일을 읽는 중 오류가 발생했습니다: {e}")
         st.stop()
@@ -1333,17 +1510,14 @@ def run_option():
         ss.opt_ws['supp'] = wss = new_workspace()
 
     # 메인 파일을 새로 올리면 기준가 자동 감지 (옵션가 0인 행에서 역산)
-    if new_main:
-        bp, why = detect_base_price(wsm['processed_data'], wsm['col_item'], wsm['col_weight'],
-                                    wsm['file_format'])
+    redetect = st.session_state.pop('bp_redetect', False)
+    if new_main or new_supp or redetect:
+        bp, note, warns = detect_base_from_workspaces(ss.opt_ws)
         if 'global_base_price_input' in ss:
             del ss['global_base_price_input']
-        if bp:
-            ss.global_base_price = bp
-            ss.bp_detect_note = f"메인 파일에서 자동 감지 — '{why}' 행의 옵션가가 0 → 기준가 {bp:,}원"
-        else:
-            ss.global_base_price = 0
-            ss.bp_detect_note = ""
+        ss.global_base_price = bp or 0
+        ss.bp_detect_note = note
+        ss.bp_detect_warns = warns
         st.rerun()
 
     active = [s for s in ('main', 'supp') if ss.opt_ws[s]['processed_data'] is not None]
@@ -1357,8 +1531,12 @@ def run_option():
     st.subheader("⚡ 기준가 (메인 상품 1개 가격 · 두 파일 공통)")
     c1, c2 = st.columns([2, 3])
     with c1:
-        base_price = st.number_input("기준가(원)", min_value=0, value=ss.global_base_price,
+        base_price = st.number_input("기준가(원) — 파일에서 자동으로 읽어 채워집니다. 바꾸고 싶을 때만 수정",
+                                     min_value=0, value=ss.global_base_price,
                                      step=500, key="global_base_price_input")
+        if st.button("🔍 파일에서 기준가 다시 읽기", use_container_width=True):
+            ss.bp_redetect = True
+            st.rerun()
     ss.global_base_price = base_price
     with c2:
         if base_price > 0:
@@ -1367,7 +1545,10 @@ def run_option():
             if ss.bp_detect_note:
                 st.caption("📌 " + ss.bp_detect_note)
         else:
-            st.warning("⚠️ 기준가를 입력해야 이후 작업이 열립니다. (예: 살치살 1kg 48,000원이면 48000)")
+            st.warning("⚠️ 파일에서 기준가를 읽지 못했습니다 (품목명에 kg단가 표기가 없는 경우). "
+                       "기준가를 직접 입력해 주세요. (예: 살치살 1kg 48,000원이면 48000)")
+        for w in ss.bp_detect_warns:
+            st.warning("⚠️ " + w)
         ss.auto_recalc = st.checkbox("기준가를 바꾸면 올라온 파일 **전체**를 자동으로 다시 계산",
                                      value=ss.auto_recalc)
         ss.drop_soldout = st.checkbox("전체 다시 계산할 때 **품절(재고 0) 행도 함께 삭제**",
@@ -1385,6 +1566,8 @@ def run_option():
     tab_labels = [f"{SLOT_META[s]['icon']} {SLOT_META[s]['title']}" for s in active]
     for tab, slot in zip(st.tabs(tab_labels), active):
         with tab:
+            render_unit_bulk(slot, ss.opt_ws[slot], base_price)
+            st.markdown("---")
             render_item_editor(slot, ss.opt_ws[slot], base_price)
 
     # ── 결과 / 다운로드 ────────────────────────────────────
