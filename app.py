@@ -1,9 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-신화 업무 도구 통합 앱  v1.8
+신화 업무 도구 통합 앱  v1.9
  - 거래처원장 비교 (서식 자동 인식 · 일자별 대조)
  - 상품 중량 및 옵션가 자동 생성기
  - 배송 달력 배너 생성기
+
+[v1.9 변경사항]
+ · 전부 품절인 품목이 통째로 사라지던 문제 수정 — 품절 정리(버튼/전체 재계산/품목별 적용) 때
+   그 품목의 자리표시 행 1개(재고 0)를 남겨 품목명이 목록에 계속 보이게 함.
+   새 중량을 넣고 적용하면 자리표시 행은 지워지고 새 행으로 채워짐.
+ · [➕ 목록에 없는 품목 새로 만들기] 추가 — 이미 사라진 품목이나 신규 품목을
+   기존 품목의 중량·관리코드 표기 양식을 따라 바로 생성.
 
 [v1.8 변경사항]
  · 품절(재고 0) 행 정리 기능 복구·강화
@@ -63,7 +70,7 @@ import os
 import shutil
 import sys
 
-APP_VERSION = "v1.8"
+APP_VERSION = "v1.9"
 
 
 def _archive_old_versions():
@@ -806,14 +813,26 @@ def count_soldout(df):
     return int((pd.to_numeric(df['재고수량'], errors='coerce').fillna(0) <= 0).sum())
 
 
-def drop_soldout(df):
-    """품절(재고수량 0 이하) 행을 제거한 df 와 제거 건수"""
+def drop_soldout(df, col_item=None):
+    """
+    품절(재고수량 0 이하) 행을 제거한다.
+    단, 어떤 품목의 행이 **전부** 품절이면 그 품목은 첫 행 1개를 자리표시(재고 0)로 남겨
+    품목명이 목록에서 사라지지 않게 한다.
+    → (df, 제거 건수, 자리표시로 남긴 품목명 목록)
+    """
     if df is None or df.empty or '재고수량' not in df.columns:
-        return df, 0
+        return df, 0, []
     stock = pd.to_numeric(df['재고수량'], errors='coerce').fillna(0)
     keep = stock > 0
+    kept_items = []
+    if col_item and col_item in df.columns:
+        for name, idx in df.groupby(col_item).groups.items():
+            idx = list(idx)
+            if not keep.loc[idx].any():          # 이 품목은 전부 품절
+                keep.loc[idx[0]] = True          # 첫 행만 남김
+                kept_items.append(str(name))
     out = df[keep].reset_index(drop=True)
-    return out, int((~keep).sum())
+    return out, int((~keep).sum()), kept_items
 
 
 def flash(ws, kind, msg):
@@ -955,7 +974,13 @@ def apply_item_change(ws, selected_item, new_item_name, new_price, base_price, w
     base_sort_1 = item_rows['__sort_1'].min() if not item_rows.empty else df['__sort_1'].max() + 1
 
     item_rows['재고수량'] = pd.to_numeric(item_rows['재고수량'], errors='coerce').fillna(0)
-    item_rows = item_rows[item_rows['재고수량'] > 0]
+    live_rows = item_rows[item_rows['재고수량'] > 0]
+    has_new = add_weights and any(re.search(r'\d', x) for x in str(weight_input).split())
+    if live_rows.empty and not item_rows.empty and not has_new:
+        item_rows = item_rows.iloc[[0]].copy()     # 전부 품절 → 자리표시 행 1개 (재고 0) 유지
+        item_rows['재고수량'] = 0.0
+    else:
+        item_rows = live_rows
 
     if not item_rows.empty:
         item_rows['numeric_weight'] = item_rows[col_weight].apply(extract_num)
@@ -1002,6 +1027,36 @@ def apply_item_change(ws, selected_item, new_item_name, new_price, base_price, w
     return len(new_rows)
 
 
+def create_new_item(ws, new_name, template_item, unit_price, base_price, weight_input):
+    """목록에 없는 품목을 새로 만든다. 중량/관리코드 표기 양식은 template_item 행을 따라 한다."""
+    df = ws['processed_data']
+    col_item, col_weight = ws['col_item'], ws['col_weight']
+    tpl = df[df[col_item] == template_item]
+    sample_b = tpl[col_weight].iloc[0] if len(tpl) else "0kg"
+    prefix, suffix = _split_pattern(sample_b)
+    sample_e = tpl['관리코드'].iloc[0] if len(tpl) and '관리코드' in tpl.columns else "0kg"
+    prefix_e, suffix_e = _split_pattern(sample_e)
+    sort_1 = df['__sort_1'].max() + 1 if not df.empty else 0
+
+    rows = []
+    for w_str in str(weight_input).replace(',', '\n').split('\n'):
+        m = re.search(r'(\d+\.?\d*)', w_str.strip())
+        if not m:
+            continue
+        w_txt, w_num = m.group(1), float(m.group(1))
+        rows.append({col_item: new_name, col_weight: f"{prefix}{w_txt}{suffix}",
+                     "옵션가": calc_option_price(w_num, unit_price, base_price),
+                     "재고수량": 1.0, "관리코드": f"{prefix_e}{w_txt}{suffix_e}",
+                     "사용여부": "Y", "__sort_1": sort_1, "__sort_2": w_num})
+    if not rows:
+        return 0
+    ws['history'].append(df.copy())
+    new_df = pd.concat([df, pd.DataFrame(rows)], ignore_index=True)
+    ws['processed_data'] = new_df.sort_values(by=['__sort_1', '__sort_2']).reset_index(drop=True)
+    ws['reset_counter'] += 1
+    return len(rows)
+
+
 def render_recalc(slot, ws, base_price, auto, drop_soldout_on_recalc):
     """기준가 변경 시 슬롯 전체 재계산 (자동/수동) + 품절 행 정리."""
     meta = SLOT_META[slot]
@@ -1015,9 +1070,11 @@ def render_recalc(slot, ws, base_price, auto, drop_soldout_on_recalc):
     show_flash(ws)
     if clean:
         ws['history'].append(ws['processed_data'].copy())
-        ws['processed_data'], removed = drop_soldout(ws['processed_data'])
+        ws['processed_data'], removed, kept = drop_soldout(ws['processed_data'], ws['col_item'])
         ws['reset_counter'] += 1
-        flash(ws, 'success', f"🧹 {meta['title']}: 품절(재고 0) 행 **{removed}건**을 삭제했습니다.")
+        flash(ws, 'success', f"🧹 {meta['title']}: 품절(재고 0) 행 **{removed}건**을 삭제했습니다."
+              + (f"  \n전부 품절인 품목 {len(kept)}개는 품목명이 사라지지 않도록 자리표시 행 1개를 남겼습니다: "
+                 + " / ".join(kept[:4]) if kept else ""))
         st.rerun()
     if manual or trigger:
         ws['history'].append(ws['processed_data'].copy())
@@ -1025,7 +1082,7 @@ def render_recalc(slot, ws, base_price, auto, drop_soldout_on_recalc):
             ws['processed_data'], ws['col_item'], ws['col_weight'], base_price, ws['file_format'])
         removed = 0
         if drop_soldout_on_recalc:
-            new_df, removed = drop_soldout(new_df)
+            new_df, removed, kept = drop_soldout(new_df, ws['col_item'])
         ws['processed_data'] = new_df
         ws['applied_base_price'] = base_price
         st.success(f"✅ {meta['icon']} {meta['title']}: 기준가 **{base_price:,}원** 기준으로 "
@@ -1060,11 +1117,48 @@ def render_item_editor(slot, ws, base_price):
             st.rerun()
 
     show_flash(ws)
-    unique_items = df[col_item].dropna().unique()
-    selected_item = st.selectbox("수정할 품목", unique_items, key=f"{slot}_sel")
+    unique_items = list(df[col_item].dropna().unique())
+    sel_key = f"{slot}_sel"
+    if ws.get('force_select') in unique_items:
+        st.session_state[sel_key] = ws.pop('force_select')
+    elif st.session_state.get(sel_key) not in unique_items:
+        st.session_state.pop(sel_key, None)
+    selected_item = st.selectbox("수정할 품목", unique_items, key=sel_key)
     if ws['last_selected_item'] != selected_item:
         ws['reset_counter'] += 1
         ws['last_selected_item'] = selected_item
+
+    with st.expander("➕ 목록에 없는 품목 새로 만들기 (전부 품절돼 사라진 품목·신규 품목)"):
+        c1, c2 = st.columns([3, 2])
+        new_name = c1.text_input("새 품목명 (kg단가 포함 — 예: 냉장)프라임갈비본살kg39500)",
+                                 key=f"{slot}_newname_{ws['reset_counter']}")
+        tpl_item = c2.selectbox("중량·관리코드 표기 양식을 따라할 품목", unique_items,
+                                key=f"{slot}_tpl_{ws['reset_counter']}")
+        c3, c4 = st.columns([1, 3])
+        det_price, _ = extract_unit_price(new_name, ws['file_format'])
+        new_unit = c3.number_input("kg단가(원) — 0이면 품목명의 단가 사용", min_value=0, value=0,
+                                   step=100, key=f"{slot}_newunit_{ws['reset_counter']}")
+        if det_price:
+            c3.caption(f"품목명에서 읽은 단가: {det_price:,}원")
+        new_w = c4.text_area("중량 (줄바꿈 또는 쉼표)", height=80, placeholder="2.85\n3.1",
+                             key=f"{slot}_neww_{ws['reset_counter']}")
+        if st.button("➕ 새 품목 만들기", key=f"{slot}_newbtn", use_container_width=True):
+            nm = new_name.strip()
+            if not nm:
+                st.error("새 품목명을 입력해 주세요.")
+            elif nm in unique_items:
+                st.error("이미 있는 품목명입니다. 위에서 선택해 작업해 주세요.")
+            elif (new_unit or det_price or 0) <= 0:
+                st.error("kg단가를 입력해 주세요. (품목명에 kg39500 처럼 적으면 자동으로 읽습니다)")
+            else:
+                use_unit = new_unit if new_unit > 0 else int(det_price)
+                n = create_new_item(ws, nm, tpl_item, use_unit, base_price, new_w)
+                if n == 0:
+                    st.error("추가할 중량을 한 개 이상 입력해 주세요.")
+                else:
+                    ws['force_select'] = nm
+                    flash(ws, 'success', f"➕ 새 품목 '{nm}' 을 중량 {n}개로 만들었습니다.")
+                    st.rerun()
 
     current_price, _ = extract_unit_price(selected_item, ws['file_format'])
     if current_price is None:
@@ -1115,8 +1209,13 @@ def render_item_editor(slot, ws, base_price):
     w1, w2 = st.columns(2)
     with w1:
         n_sold_sel = count_soldout(rows)
-        st.markdown(f"**기존 {col_weight} ({len(existing)}개 판매 중"
-                    + (f" · 품절 {n_sold_sel}개는 적용 시 삭제됨" if n_sold_sel else "") + ")**")
+        if existing:
+            st.markdown(f"**기존 {col_weight} ({len(existing)}개 판매 중"
+                        + (f" · 품절 {n_sold_sel}개는 적용 시 삭제됨" if n_sold_sel else "") + ")**")
+        else:
+            st.markdown(f"**기존 {col_weight} — 전부 품절({n_sold_sel}개)**  \n"
+                        "오른쪽에 새 중량을 넣고 적용하면 품절 행은 지워지고 새 행으로 채워집니다. "
+                        "새 중량 없이 적용하면 품목명이 사라지지 않도록 자리표시 행 1개(재고 0)만 남습니다.")
         st.text_area("참고용", value="\n".join(existing), height=160, disabled=True, key=k('ex'))
     with w2:
         st.markdown("**새로 추가할 중량**")
@@ -1174,8 +1273,9 @@ def render_result(slot, ws, base_price):
 
     n_sold = count_soldout(ws['processed_data'])
     if n_sold:
-        st.info(f"ℹ️ {meta['title']}: 품절(재고 0) 행이 **{n_sold}건** 남아 있습니다. "
-                "위의 [🧹 품절 행 삭제] 버튼으로 정리할 수 있습니다.")
+        st.info(f"ℹ️ {meta['title']}: 재고 0 행이 **{n_sold}건** 있습니다. "
+                "(전부 품절인 품목의 자리표시 행은 품목명 유지를 위해 남겨 둡니다 — "
+                "네이버에서는 품절로 표시됩니다)")
     display_df = ws['processed_data'].drop(columns=['__sort_1', '__sort_2'], errors='ignore')
     if ws['file_format'] == 'naver':
         export_df = internal_to_naver(display_df, ws['col_item'], ws['col_weight'])
