@@ -1,104 +1,34 @@
 # -*- coding: utf-8 -*-
 """
-신화 업무 도구 통합 앱  v2.7
- - 거래처원장 비교 (서식 자동 인식 · 일자별 대조)
- - 상품 중량 및 옵션가 자동 생성기
- - 배송 달력 배너 생성기
+신화 업무 도구 통합 앱  v2.9
 
-[v2.7 변경사항]
- · 배송 달력: 다음 달을 따로 떼지 않고 한 주 안에 이어서 표시 — 12/27 … 12/31, 1/1, 1/2 가 같은 줄.
-   다음 달 날짜는 '1/1' 형식으로 색을 달리해 구분. 주 선택도 '12/27 ~ 1/2' 처럼 연속 주 기준.
+[도구]
+ 1. 거래처원장 비교
+    - 신화 표준 원장 / 거래처 ERP 원장 서식 자동 인식, 상품명 무시하고 중량·단가·금액으로 행 짝짓기
+    - 분할 기재 합산 대조, 일자별 대조, 결과 xlsx 다운로드
+ 2. 상품 중량 및 옵션가 자동 생성기
+    - 메인 상품 파일 + 추가상품(supplementProduct) 파일을 함께 올려 같은 기준가로 계산
+    - 기준가는 파일 전 행에서 '중량×단가−옵션가' 역산으로 자동 감지, 파일 간 불일치 경고
+    - 기준가 변경 시 전체 자동 재계산(품절 행 정리 옵션), 어긋난 행 표 + 한 번에 고치기
+    - 품목별 kg단가 표에서 일괄 수정(본 상품 1kg 품목은 새 기준가 자동 제안)
+    - 품목 선택 → 단가·옵션명 수정·새 중량 추가 / 품절(재고 0) 정리(전부 품절이면 자리표시 행 유지)
+    - 목록에 없는 품목 새로 만들기, 되돌리기, 파일별 다운로드(xls)
+ 3. 배송 달력 배너 생성기 (HTML 내장)
+    - 표시 모드: 연휴 전 마지막 발송일(13시 주문까지) / 택배 발송 X / 발송 재개
+    - 다음 달까지 이어서 표시(월말에 찍으면 자동), 한 주 안에 12/31 → 1/1 연속 표기
+    - 하단 안내 문구 날짜순 자동 생성, 주 선택, 테마 4종, PNG/JPG 3배 해상도 저장
 
-[v2.6 변경사항]
- · 배송 달력: 표시 기간을 「이번 달만 / 다음 달까지 이어서」 버튼으로 바꿔 눈에 띄게 하고,
-   월말(마지막 3일)에 '발송 X'나 '마지막 발송'을 찍으면 다음 달이 자동으로 이어 붙음.
+[v2.9 변경사항]
+ · 배송 달력: 「연휴 구간 한 번에 넣기」 — 연휴 종류(크리스마스·신정·연말연시·설·추석·여름휴가·임시휴무·직접 입력)
+   선택 + 시작일/종료일로 구간 전체에 택배 발송 X를 찍고, 달력 위 띠지(🎄 크리스마스 연휴)와
+   배너 아래 안내 카드(인사말)를 자동 생성. 하단 문구에도 구간 이름 포함.
+ · 택배 발송 X 모드에서 Shift+클릭으로 범위 한 번에 찍기.
 
-[v2.5 변경사항]
- · 배송 달력: 「다음 달까지 이어서 표시」 옵션 — 연말·설처럼 달이 넘어가는 연휴를 한 배너에.
-   달 사이에 '1월' 구분 줄, 주 선택도 달별로, 머리글은 '12–1월 / DECEMBER 2026 – JANUARY 2027'.
- · 하단 문구 자동 생성을 날짜순으로 재작성 — 마지막 발송·발송 X·재개가 여러 번이어도
-   "12/23(수) 13시까지 주문 → 당일 발송 · 12/24(목)~12/27(일) 택배 발송 없음 · 12/28(월)부터 발송 재개 · …"
-   순서대로 정확히 나열. (이전에는 마지막 발송일·재개일을 하나씩만 골라 순서가 틀어짐)
+[v2.8 변경사항]
+ · 코드 상단 버전 이력을 현재 기능 요약으로 정리.
 
-[v2.4 변경사항]
- · 배송 달력 표시 모드를 고객 관점으로 재정리 —
-   「택배 발송 X」(빨간 X) / 「연휴 전 마지막 발송일 (13시 주문까지)」 / 「발송 재개」.
-   13시 출고 모드는 마지막 발송일에 합침 ('마지막 발송 / 13시 주문까지' 두 줄 표시).
- · 하단 안내 문구 자동 생성 — 찍은 표시로 "12/24(수) 13시까지 주문 → 당일 발송 ·
-   12/25(목)~12/27(토) 택배 발송 없음 · 이후 주문은 12/28(월)부터 순차 발송됩니다." 를 자동 작성.
-   체크를 끄면 직접 수정 가능.
-
-[v2.3 변경사항]
- · 배송 달력: 한진택배 전환에 맞춰 오네지역 구분 삭제 — 표시 모드는
-   배송 휴무 / 13시 이전 주문건까지 출고 / 택배 마감 / 택배 발송 재개 / 지우기.
-
-[v2.2 변경사항]
- · 배송 달력: 「전지역 택배 마감」「오네지역 택배 마감」 표시 모드 복구 (v1.6에서 제거했던 것).
-   날짜 아래 '택배마감 / 전지역' · '택배마감 / 오네지역' 두 줄로 표시, 범례 자동 반영.
-
-[v2.1 변경사항]
- · 어긋난 행 안내 — 기준가와 맞지 않는 행을 품목·중량·현재 옵션가·맞는 옵션가·차이 표로 보여주고
-   [어긋난 n행을 기준가에 맞춰 고치기] 버튼 한 번으로 전부 수정.
- · 품목별 kg단가 한 번에 수정 — 파일별 탭 상단에 품목/현재 단가/새 단가 표를 두고
-   [단가 일괄 적용] 한 번으로 여러 품목의 옵션명 단가 표기와 옵션가를 동시에 변경.
-   기준가를 바꾸면 본 상품(1kg·옵션가 0) 품목의 새 단가가 자동 제안됨.
-
-[v2.0 변경사항]
- · 기준가 자동 감지를 모든 파일·모든 행으로 확장 — 옵션가 0인 행이 없어도
-   '중량×단가−옵션가' 역산으로 기준가를 읽어 채움 (메인/추가상품 어느 쪽만 올려도 됨).
- · 두 파일의 기준가가 서로 다르거나, 한 파일 안에 다른 기준가로 계산된 행이 섞여 있으면 경고.
- · [🔍 파일에서 기준가 다시 읽기] 버튼 추가.
-
-[v1.9 변경사항]
- · 전부 품절인 품목이 통째로 사라지던 문제 수정 — 품절 정리(버튼/전체 재계산/품목별 적용) 때
-   그 품목의 자리표시 행 1개(재고 0)를 남겨 품목명이 목록에 계속 보이게 함.
-   새 중량을 넣고 적용하면 자리표시 행은 지워지고 새 행으로 채워짐.
- · [➕ 목록에 없는 품목 새로 만들기] 추가 — 이미 사라진 품목이나 신규 품목을
-   기존 품목의 중량·관리코드 표기 양식을 따라 바로 생성.
-
-[v1.8 변경사항]
- · 품절(재고 0) 행 정리 기능 복구·강화
-   - 파일별 [🧹 품절(재고 0) 행 삭제 — n건] 버튼 추가.
-   - 「전체 다시 계산할 때 품절 행도 함께 삭제」 옵션(기본 켜짐) — 기준가만 바꿔도 품절 행이 정리됨.
-   - 품목별 [단가/옵션명만 적용]은 기존처럼 그 품목의 품절 행을 삭제하며, 몇 행이 지워졌는지 표시.
- · 적용/삭제 후 화면이 새로고침돼도 결과 메시지가 남도록 수정.
-
-[v1.7 변경사항]
- · 옵션가 생성기: 메인 상품 파일 + 추가상품(supplementProduct) 파일을 **함께 업로드**해
-   같은 기준가로 한 번에 계산·검산·다운로드. (살치살 48,000원 기준 → 추가상품 차액 자동 반영)
- · 메인 파일에서 기준가 자동 감지 (옵션가 0인 행 = 중량×단가 → 기준가).
- · 파일별 탭에서 품목 선택·단가·옵션명·중량 추가를 각각 처리, 되돌리기도 파일별.
- · 실행 시 같은 폴더의 구버전 신화업무도구_v*.py 를 '구파일' 폴더로 자동 정리.
-
-[v1.6 변경사항]
- · 달력 표시 모드 정리 — 전지역/오네지역 마감, 방문수령 휴무, 수량제한 재개 제거.
- · 「13시 이전 주문건까지 출고」 모드 추가. 배송 휴무일은 큰 빨간 X 표시.
-
-[v1.5 변경사항]
- · 달력 표시 모드 2종 추가 — 「배송 휴무 (방문수령 퀵착불 가능)」, 「배송 재개 (수량제한)」.
-   날짜 칸에 두 줄로 표시되고 범례에도 자동 반영됩니다.
-
-[v1.4 변경사항]
- · 비어 있던 배송 달력 배너 생성기 HTML을 다시 넣었습니다 (자리표시자 __CALENDAR_HTML__ → 실제 HTML).
- · 배너 저장 시 결과 이미지를 화면에도 표시해 iframe에서 다운로드가 막혀도 우클릭 저장이 가능합니다.
-
-[v1.3 변경사항]
- · 단가 입력창을 팝업(클릭해서 열기)에서 **화면에 항상 보이는 입력창**으로 바꿨습니다.
- · 옆에 1.0 / 3.0 / 5.0kg 옵션가 미리보기를 함께 표시합니다.
-
-[v1.2 변경사항]
- · 옵션명(품목명)을 입력창에서 직접 고쳐 적용할 수 있습니다.
-   - 옵션명 안의 단가 표기를 고치면 그 단가가 우선 적용됩니다.
-   - 단가 입력창만 바꾼 경우에는 옵션명의 단가 표기가 자동으로 새 단가로 바뀝니다.
- · [옵션명만 바꾸기] 버튼 추가 — 옵션가·중량은 그대로 두고 이름만 교체.
- · 전 품목 옵션명 일괄 찾아 바꾸기 기능 추가.
-
-[v1.1 변경사항]
- · 기준가를 바꾸면 파일 안의 **모든 품목·모든 중량**의 옵션가를 한 번에 다시 계산합니다.
-   (품목명에 적힌 kg단가를 읽어 "중량 × 단가 − 기준가" 로 재산출)
- · 자동 재계산 on/off 체크박스와 수동 [지금 다시 계산] 버튼 제공.
- · 재계산 결과 요약(변경 건수)과 단가를 못 읽은 품목 목록 표시.
- · 다운로드 직전에 "현재 기준가와 어긋난 행"이 있는지 검산해 경고 표시.
+[실행 시 정리]
+ - 같은 폴더의 구버전 신화업무도구_v*.py 는 '구파일' 폴더로 자동 이동 (현재 버전 파일은 제외)
 """
 import io
 import re
@@ -114,7 +44,7 @@ import os
 import shutil
 import sys
 
-APP_VERSION = "v2.7"
+APP_VERSION = "v2.9"
 
 
 def _archive_old_versions():
@@ -1760,7 +1690,7 @@ input[type=text]:focus, select:focus{outline:2px solid var(--accent); outline-of
 }
 .cal-grid th.sun{color:var(--off);}
 .cal-grid td{
-  height:94px; vertical-align:top; text-align:center; cursor:pointer; position:relative;
+  height:104px; vertical-align:top; text-align:center; cursor:pointer; position:relative;
   border-top:1px solid var(--line);
 }
 .cal-grid td:hover .num{outline:2px dashed #bbb; outline-offset:2px;}
@@ -1772,6 +1702,43 @@ input[type=text]:focus, select:focus{outline:2px solid var(--accent); outline-of
   font-size:16px; font-weight:600; color:var(--b-ink);
 }
 td.sun .num{color:var(--off);}
+td.in-range .num{margin-top:30px;}
+.range-pill{
+  position:absolute; top:7px; left:3px; height:19px; z-index:3;
+  width:calc(var(--n) * 100% - 6px);
+  display:flex; align-items:center; justify-content:center; gap:4px;
+  background:var(--off); color:#fff; border-radius:10px;
+  font-size:10.5px; font-weight:800; letter-spacing:-0.01em; white-space:nowrap; overflow:hidden;
+}
+.range-pill.cont{border-top-left-radius:3px; border-bottom-left-radius:3px;}
+
+/* 연휴 안내 카드 */
+.b-holidays{padding:6px 44px 4px; background:var(--b-paper); display:flex; flex-direction:column; gap:10px;}
+.h-card{
+  display:grid; grid-template-columns:44px 1fr; gap:0 14px; align-items:center;
+  padding:12px 16px; border:1px solid var(--line); border-radius:12px; background:#fff;
+}
+.h-card .h-emoji{font-size:26px; text-align:center; line-height:1;}
+.h-card .h-title{font-size:14px; font-weight:800; color:var(--b-ink); letter-spacing:-0.01em;}
+.h-card .h-title .h-date{font-weight:600; color:var(--off); margin-left:8px; font-size:13px;}
+.h-card .h-greet{font-size:12.5px; color:#6b6b63; margin-top:3px; line-height:1.5;}
+
+/* 구간 입력 패널 */
+.range-form .row2{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;}
+.range-form input[type=date]{
+  width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; font-size:13px; font-family:inherit;
+}
+.range-list{display:flex; flex-direction:column; gap:6px; margin-top:10px;}
+.range-item{
+  display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid var(--line); border-radius:9px;
+  font-size:12.5px; background:#fff;
+}
+.range-item .ri-name{font-weight:700; flex:1;}
+.range-item .ri-del{border:none; background:#f3f3f0; border-radius:6px; padding:4px 8px; cursor:pointer; font-size:12px; font-family:inherit;}
+.btn-add{
+  width:100%; padding:11px; border-radius:9px; border:none; background:var(--off); color:#fff;
+  font-size:13px; font-weight:800; cursor:pointer; font-family:inherit;
+}
 td.st-off .num{color:#fff; font-weight:800; position:relative; z-index:0; text-shadow:0 0 3px var(--off),0 0 3px var(--off),0 0 3px var(--off);}
 td.st-off .num::before,td.st-off .num::after{
   content:''; position:absolute; left:50%; top:50%; width:48px; height:4.5px;
@@ -1851,7 +1818,31 @@ td.st-off .num.nm::before, td.st-off .num.nm::after{width:56px;}
           <button class="mode-btn allcut" data-mode="allcut">연휴 전 마지막 발송일<small>(13시 주문까지)</small></button>
           <button class="mode-btn erase" data-mode="erase">지우기</button>
         </div>
-        <p class="hint">모드를 선택한 뒤 오른쪽 달력에서 날짜를 클릭하면 표시됩니다. 같은 날짜를 다시 클릭하면 해제됩니다.</p>
+        <p class="hint">모드를 선택한 뒤 오른쪽 달력에서 날짜를 클릭하면 표시됩니다. 같은 날짜를 다시 클릭하면 해제됩니다.<br>
+        <b>택배 발송 X</b> 모드에서 <b>Shift+클릭</b>하면 직전에 찍은 날부터 그 날까지 한 번에 X가 찍힙니다.</p>
+      </div>
+
+      <div class="panel range-form">
+        <h2>연휴 구간 한 번에 넣기</h2>
+        <div class="field-group">
+          <label class="field">연휴 종류</label>
+          <select id="selPreset"></select>
+        </div>
+        <div class="row2">
+          <div><label class="field">시작일</label><input type="date" id="rngStart"></div>
+          <div><label class="field">종료일</label><input type="date" id="rngEnd"></div>
+        </div>
+        <div class="field-group">
+          <label class="field">구간 이름 (배너 띠지에 표시)</label>
+          <input type="text" id="rngName" placeholder="예: 크리스마스 연휴">
+        </div>
+        <div class="field-group">
+          <label class="field">인사말 (배너 아래 안내 카드)</label>
+          <input type="text" id="rngGreet" placeholder="예: 따뜻하고 행복한 성탄절 보내세요">
+        </div>
+        <button class="btn-add" id="btnAddRange">이 구간 택배 발송 X + 문구 넣기</button>
+        <div class="range-list" id="rangeList"></div>
+        <p class="hint">구간을 넣으면 해당 날짜에 X가 찍히고, 달력 위에 띠지와 아래 안내 카드가 생깁니다. 띠지 이름과 인사말은 자유롭게 고쳐 쓰세요.</p>
       </div>
 
       <div class="panel">
@@ -1910,6 +1901,7 @@ td.st-off .num.nm::before, td.st-off .num.nm::after{width:56px;}
             <tbody id="calBody"></tbody>
           </table>
         </div>
+        <div class="b-holidays" id="bHolidays"></div>
         <div class="b-foot">
           <div class="bar"></div>
           <span id="bNotice"></span>
@@ -1929,10 +1921,20 @@ const THEMES = [
 ];
 const MARK_DEF = {
   off:    {label:'택배 발송 X',                      tag:'택배발송 X'},
-  resume: {label:'발송 재개',                        tag:'발송 재개'},
+  resume: {label:'발송 재개',                        tag:'발송 재개', sub:'이후 주문 순차 발송'},
   allcut: {label:'연휴 전 마지막 발송일 (13시 주문까지)', tag:'마지막 발송', sub:'13시 주문까지'},
 };
 const DOW_KO = ['일','월','화','수','목','금','토'];
+const PRESETS = [
+  {key:'xmas',   emoji:'🎄', name:'크리스마스 연휴', greet:'따뜻하고 행복한 성탄절 보내세요'},
+  {key:'newyear',emoji:'🎍', name:'신정 연휴',       greet:'새해 복 많이 받으세요. 올해도 신화미트가 함께하겠습니다'},
+  {key:'yearend',emoji:'✨', name:'연말연시 휴무',   greet:'한 해 동안 보내주신 성원에 감사드립니다. 새해 복 많이 받으세요'},
+  {key:'seol',   emoji:'🧧', name:'설 연휴',         greet:'풍성하고 행복한 설 명절 보내세요'},
+  {key:'chuseok',emoji:'🌕', name:'추석 연휴',       greet:'넉넉하고 풍요로운 한가위 되세요'},
+  {key:'summer', emoji:'🌊', name:'여름휴가',        greet:'시원하고 즐거운 여름휴가 보내세요'},
+  {key:'temp',   emoji:'📦', name:'임시 휴무',       greet:'휴무 기간 주문 건은 발송 재개일부터 순차 발송됩니다'},
+  {key:'custom', emoji:'🗓️', name:'',               greet:''},
+];
 
 const state = {
   year: new Date().getFullYear(),
@@ -1941,6 +1943,8 @@ const state = {
   mode: 'allcut',
   theme: 0,
   marks: {},        // "YYYY-M-D" -> off|resume|allcut
+  ranges: [],       // {id, s:Date, e:Date, name, emoji, greet} 연휴 구간
+  lastClick: null,  // Shift+클릭 범위용
   weeksOn: {},      // "YYYY-M" -> [true,...] 주별 표시 여부
 };
 
@@ -2027,10 +2031,93 @@ function autoNotice(){
     let j = i;
     while(j + 1 < ev.length && ev[j+1].v === 'off' && ev[j+1].t - ev[j].t === 86400000) j++;
     const a = ev[i], b = ev[j];
-    seg.push((i === j ? fmtDate(a.y, a.m, a.d) : fmtDate(a.y, a.m, a.d) + '~' + fmtDate(b.y, b.m, b.d)) + ' 택배 발송 없음');
+    const r = rangeOf(a.y, a.m, a.d);
+    const nm = (r && rangeOf(b.y, b.m, b.d) === r) ? ' ' + r.name : '';
+    seg.push((i === j ? fmtDate(a.y, a.m, a.d) : fmtDate(a.y, a.m, a.d) + '~' + fmtDate(b.y, b.m, b.d)) + nm + ' 택배 발송 없음');
     i = j + 1;
   }
   return seg.join(' · ') + '.';
+}
+
+/* --- 연휴 구간 --- */
+const selPreset = document.getElementById('selPreset');
+PRESETS.forEach((p, i) => {
+  const o = document.createElement('option');
+  o.value = i; o.textContent = p.key === 'custom' ? '직접 입력' : (p.emoji + ' ' + p.name);
+  selPreset.appendChild(o);
+});
+function applyPreset(){
+  const p = PRESETS[+selPreset.value];
+  document.getElementById('rngName').value = p.name;
+  document.getElementById('rngGreet').value = p.greet;
+}
+selPreset.addEventListener('change', applyPreset);
+applyPreset();
+
+function toKey(dt){ return keyOf(dt.getFullYear(), dt.getMonth(), dt.getDate()); }
+function parseDateInput(v){ if(!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d); }
+function eachDay(s, e, fn){ for(let t = new Date(s); t <= e; t.setDate(t.getDate() + 1)) fn(new Date(t)); }
+
+document.getElementById('btnAddRange').addEventListener('click', () => {
+  const s = parseDateInput(document.getElementById('rngStart').value);
+  const e = parseDateInput(document.getElementById('rngEnd').value);
+  if(!s || !e){ alert('시작일과 종료일을 선택해 주세요.'); return; }
+  if(e < s){ alert('종료일이 시작일보다 빠릅니다.'); return; }
+  const p = PRESETS[+selPreset.value];
+  const name = document.getElementById('rngName').value.trim() || p.name || '휴무';
+  const greet = document.getElementById('rngGreet').value.trim();
+  state.ranges.push({id: Date.now(), s, e, name, emoji: p.emoji, greet});
+  eachDay(s, e, dt => { state.marks[toKey(dt)] = 'off'; });
+  // 범위 밖이면 표시 기간 자동 확장
+  const ms = monthsInRange();
+  const lastM = ms[ms.length-1];
+  if(state.span === 1 && (e > new Date(lastM.y, lastM.m + 1, 0))) setSpan(2, true);
+  else render();
+});
+function removeRange(id){
+  const r = state.ranges.find(x => x.id === id);
+  if(!r) return;
+  eachDay(r.s, r.e, dt => { if(state.marks[toKey(dt)] === 'off') delete state.marks[toKey(dt)]; });
+  state.ranges = state.ranges.filter(x => x.id !== id);
+  render();
+}
+function rangeOf(y, m, d){
+  const t = new Date(y, m, d).getTime();
+  return state.ranges.find(r => t >= r.s.getTime() && t <= r.e.getTime()) || null;
+}
+function renderRangeList(){
+  const wrap = document.getElementById('rangeList');
+  wrap.innerHTML = '';
+  state.ranges.forEach(r => {
+    const div = document.createElement('div');
+    div.className = 'range-item';
+    div.innerHTML = '<span>' + r.emoji + '</span><span class="ri-name">' + r.name + '</span>'
+      + '<span>' + fmtDate(r.s.getFullYear(), r.s.getMonth(), r.s.getDate()) + '~' + fmtDate(r.e.getFullYear(), r.e.getMonth(), r.e.getDate()) + '</span>';
+    const del = document.createElement('button');
+    del.className = 'ri-del'; del.textContent = '삭제';
+    del.addEventListener('click', () => removeRange(r.id));
+    div.appendChild(del);
+    wrap.appendChild(div);
+  });
+}
+function renderHolidayCards(){
+  const wrap = document.getElementById('bHolidays');
+  wrap.innerHTML = '';
+  const inRange = new Set(monthsInRange().map(x => mKey(x.y, x.m)));
+  state.ranges
+    .filter(r => inRange.has(mKey(r.s.getFullYear(), r.s.getMonth())) || inRange.has(mKey(r.e.getFullYear(), r.e.getMonth())))
+    .sort((a, b) => a.s - b.s)
+    .forEach(r => {
+      const card = document.createElement('div');
+      card.className = 'h-card';
+      const dates = fmtDate(r.s.getFullYear(), r.s.getMonth(), r.s.getDate())
+        + (r.s.getTime() === r.e.getTime() ? '' : ' ~ ' + fmtDate(r.e.getFullYear(), r.e.getMonth(), r.e.getDate()));
+      card.innerHTML = '<div class="h-emoji">' + r.emoji + '</div><div>'
+        + '<div class="h-title">' + r.name + '<span class="h-date">' + dates + ' 택배 발송 없음</span></div>'
+        + (r.greet ? '<div class="h-greet">' + r.greet + '</div>' : '') + '</div>';
+      wrap.appendChild(card);
+    });
+  wrap.style.display = wrap.children.length ? 'flex' : 'none';
 }
 
 /* --- 모드 버튼 --- */
@@ -2099,8 +2186,15 @@ function getWeeksOn(y, m, weekCount){
   }
   return state.weeksOn[k];
 }
-function onDayClick(y, m, d){
+function onDayClick(y, m, d, ev){
   const k = keyOf(y, m, d);
+  if(ev && ev.shiftKey && state.lastClick && state.mode === 'off'){
+    const a = new Date(state.lastClick.y, state.lastClick.m, state.lastClick.d), b = new Date(y, m, d);
+    eachDay(a < b ? a : b, a < b ? b : a, dt => { state.marks[toKey(dt)] = 'off'; });
+    state.lastClick = {y, m, d};
+    render(); return;
+  }
+  state.lastClick = {y, m, d};
   if(state.mode === 'erase'){ delete state.marks[k]; }
   else if(state.marks[k] === state.mode){ delete state.marks[k]; }
   else { state.marks[k] = state.mode; }
@@ -2188,18 +2282,38 @@ function render(){
       const st = state.marks[keyOf(c.y, c.m, c.d)];
       if(st) td.classList.add('st-' + st);
       const label = (c.m !== firstM) ? (c.m+1) + '/' + c.d : String(c.d);
-      let html = '<span class="num' + (c.m !== firstM ? ' nm' : '') + '">' + label + '</span>';
+      let html = '';
+      const rg = rangeOf(c.y, c.m, c.d);
+      if(rg){
+        td.classList.add('in-range');
+        // 이 줄에서 구간의 첫 칸이면 띠지를 그린다 (구간이 이 줄에서 몇 칸 이어지는지 계산)
+        const prev = dow > 0 ? week[dow-1] : null;
+        const prevIn = prev && rangeOf(prev.y, prev.m, prev.d) === rg;
+        if(!prevIn){
+          let n = 1;
+          for(let q = dow + 1; q < 7; q++){
+            const cc = week[q];
+            if(cc && rangeOf(cc.y, cc.m, cc.d) === rg) n++; else break;
+          }
+          const cont = rg.s.getTime() < new Date(c.y, c.m, c.d).getTime();
+          html += '<span class="range-pill' + (cont ? ' cont' : '') + '" style="--n:' + n + '">'
+                + rg.emoji + ' ' + rg.name + '</span>';
+        }
+      }
+      html += '<span class="num' + (c.m !== firstM ? ' nm' : '') + '">' + label + '</span>';
       if(st){
         html += '<span class="tag ' + st + '">' + MARK_DEF[st].tag
               + (MARK_DEF[st].sub ? '<span class="sub">' + MARK_DEF[st].sub + '</span>' : '')
               + '</span>';
       }
       td.innerHTML = html;
-      td.addEventListener('click', () => onDayClick(c.y, c.m, c.d));
+      td.addEventListener('click', (ev) => onDayClick(c.y, c.m, c.d, ev));
       tr.appendChild(td);
     });
     body.appendChild(tr);
   });
+  renderRangeList();
+  renderHolidayCards();
 }
 
 /* --- 내보내기 --- */
