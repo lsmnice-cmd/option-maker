@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-신화 업무 도구 통합 앱  v2.9
+신화 업무 도구 통합 앱  v3.0
 
 [도구]
  1. 거래처원장 비교
@@ -17,6 +17,11 @@
     - 표시 모드: 연휴 전 마지막 발송일(13시 주문까지) / 택배 발송 X / 발송 재개
     - 다음 달까지 이어서 표시(월말에 찍으면 자동), 한 주 안에 12/31 → 1/1 연속 표기
     - 하단 안내 문구 날짜순 자동 생성, 주 선택, 테마 4종, PNG/JPG 3배 해상도 저장
+
+[v3.0 변경사항]
+ · 배송 달력: 작업 내용 자동 저장(브라우저) — 다시 열어도 마지막 작업이 그대로 복원.
+ · PNG/JPG 저장 때마다 '최근 작업' 기록(썸네일·제목·시각) — [불러오기]로 되돌려 수정 후 재저장.
+ · 작업 파일(JSON) 내려받기/불러오기(다른 PC로 옮길 때), [새로 시작] 버튼.
 
 [v2.9 변경사항]
  · 배송 달력: 「연휴 구간 한 번에 넣기」 — 연휴 종류(크리스마스·신정·연말연시·설·추석·여름휴가·임시휴무·직접 입력)
@@ -44,7 +49,7 @@ import os
 import shutil
 import sys
 
-APP_VERSION = "v2.9"
+APP_VERSION = "v3.0"
 
 
 def _archive_old_versions():
@@ -1735,6 +1740,23 @@ td.in-range .num{margin-top:30px;}
 }
 .range-item .ri-name{font-weight:700; flex:1;}
 .range-item .ri-del{border:none; background:#f3f3f0; border-radius:6px; padding:4px 8px; cursor:pointer; font-size:12px; font-family:inherit;}
+.hist-list{display:flex; flex-direction:column; gap:8px; margin-top:10px;}
+.hist-item{
+  display:grid; grid-template-columns:64px 1fr auto; gap:10px; align-items:center;
+  padding:8px; border:1px solid var(--line); border-radius:10px; background:#fff;
+}
+.hist-item img{width:64px; height:auto; border-radius:6px; border:1px solid var(--line); background:#eee;}
+.hist-item .hi-title{font-size:13px; font-weight:700;}
+.hist-item .hi-date{font-size:11px; color:#999; margin-top:2px;}
+.hist-item .hi-btns{display:flex; flex-direction:column; gap:4px;}
+.hist-item .hi-btns button{border:none; border-radius:6px; padding:5px 9px; cursor:pointer; font-size:12px; font-family:inherit; background:#f0f0ed;}
+.hist-item .hi-btns button.load{background:var(--accent); color:#fff;}
+.small-btns{display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px;}
+.small-btns button, .small-btns label{
+  padding:8px 6px; border-radius:8px; border:1.5px solid var(--line); background:#fff; text-align:center;
+  font-size:12px; font-weight:700; cursor:pointer; font-family:inherit;
+}
+.restored{font-size:12px; color:var(--accent); background:#e7efe9; border-radius:8px; padding:8px 10px; margin-bottom:10px; display:none;}
 .btn-add{
   width:100%; padding:11px; border-radius:9px; border:none; background:var(--off); color:#fff;
   font-size:13px; font-weight:800; cursor:pointer; font-family:inherit;
@@ -1877,6 +1899,19 @@ td.st-off .num.nm::before, td.st-off .num.nm::after{width:56px;}
           <p>자동 다운로드가 막힌 환경이라면 위 이미지를 <b>우클릭 → 이미지를 다른 이름으로 저장</b>(모바일은 길게 누르기) 하세요.</p>
         </div>
       </div>
+
+      <div class="panel">
+        <h2>최근 작업 (자동 저장)</h2>
+        <div class="restored" id="restoredNote">이전에 작업하던 내용을 복원했습니다.</div>
+        <p class="hint" style="margin-top:0">작업 내용은 이 브라우저에 자동 저장되어 다시 열어도 그대로입니다. PNG/JPG로 저장할 때마다 아래에 기록이 남고, <b>불러오기</b>로 되돌려 수정할 수 있습니다.</p>
+        <div class="hist-list" id="histList"></div>
+        <div class="small-btns">
+          <button id="btnExportJson">작업 파일(JSON) 내려받기</button>
+          <label for="fileImportJson">작업 파일 불러오기</label>
+          <input type="file" id="fileImportJson" accept="application/json" style="display:none">
+          <button id="btnNewWork">새로 시작 (현재 작업 지우기)</button>
+        </div>
+      </div>
     </div>
 
     <div class="preview-wrap">
@@ -1921,7 +1956,7 @@ const THEMES = [
 ];
 const MARK_DEF = {
   off:    {label:'택배 발송 X',                      tag:'택배발송 X'},
-  resume: {label:'발송 재개',                        tag:'발송 재개'},
+  resume: {label:'발송 재개',                        tag:'발송 재개', sub:'이후 주문 순차 발송'},
   allcut: {label:'연휴 전 마지막 발송일 (13시 주문까지)', tag:'마지막 발송', sub:'13시 주문까지'},
 };
 const DOW_KO = ['일','월','화','수','목','금','토'];
@@ -2120,6 +2155,97 @@ function renderHolidayCards(){
   wrap.style.display = wrap.children.length ? 'flex' : 'none';
 }
 
+/* --- 자동 저장 · 최근 작업 기록 --- */
+const LS_DRAFT = 'shinhwa_banner_draft_v1';
+const LS_HIST  = 'shinhwa_banner_history_v1';
+function serialize(){
+  return {
+    year: state.year, month: state.month, span: state.span, theme: state.theme,
+    marks: state.marks, weeksOn: state.weeksOn,
+    ranges: state.ranges.map(r => ({id: r.id, s: r.s.toISOString(), e: r.e.toISOString(), name: r.name, emoji: r.emoji, greet: r.greet})),
+    title: document.getElementById('inpTitle').value,
+    notice: document.getElementById('inpNotice').value,
+    autoNotice: document.getElementById('chkAutoNotice').checked,
+    savedAt: Date.now(),
+  };
+}
+function restore(o){
+  if(!o) return false;
+  try{
+    state.year = o.year; state.month = o.month; state.span = o.span || 1; state.theme = o.theme || 0;
+    state.marks = o.marks || {}; state.weeksOn = o.weeksOn || {};
+    state.ranges = (o.ranges || []).map(r => ({id: r.id, s: new Date(r.s), e: new Date(r.e), name: r.name, emoji: r.emoji, greet: r.greet}));
+    selYear.value = state.year; selMonth.value = state.month;
+    document.getElementById('btnSpan1').classList.toggle('active', state.span === 1);
+    document.getElementById('btnSpan2').classList.toggle('active', state.span === 2);
+    themeWrap.querySelectorAll('.theme-btn').forEach((x, j) => x.classList.toggle('active', j === state.theme));
+    document.getElementById('inpTitle').value = o.title || defaultTitle();
+    document.getElementById('chkAutoNotice').checked = o.autoNotice !== false;
+    document.getElementById('inpNotice').disabled = document.getElementById('chkAutoNotice').checked;
+    if(!document.getElementById('chkAutoNotice').checked) document.getElementById('inpNotice').value = o.notice || '';
+    return true;
+  }catch(e){ console.warn('restore failed', e); return false; }
+}
+let saveTimer = null;
+function autosave(){
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { try{ localStorage.setItem(LS_DRAFT, JSON.stringify(serialize())); }catch(e){} }, 300);
+}
+function loadHistory(){ try{ return JSON.parse(localStorage.getItem(LS_HIST) || '[]'); }catch(e){ return []; } }
+function saveHistory(list){ try{ localStorage.setItem(LS_HIST, JSON.stringify(list.slice(0, 12))); }catch(e){} }
+function addHistory(thumb){
+  const list = loadHistory();
+  const snap = serialize();
+  list.unshift({id: Date.now(), title: snap.title, savedAt: snap.savedAt, thumb, data: snap});
+  saveHistory(list);
+  renderHistory();
+}
+function fmtStamp(t){
+  const d = new Date(t);
+  return d.getFullYear() + '.' + (d.getMonth()+1) + '.' + d.getDate() + ' ' + String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}
+function renderHistory(){
+  const wrap = document.getElementById('histList');
+  const list = loadHistory();
+  wrap.innerHTML = '';
+  if(!list.length){ wrap.innerHTML = '<p class="hint" style="margin:0">아직 저장한 배너가 없습니다.</p>'; return; }
+  list.forEach(h => {
+    const div = document.createElement('div');
+    div.className = 'hist-item';
+    div.innerHTML = '<img src="' + (h.thumb || '') + '" alt=""><div><div class="hi-title">' + (h.title || '배송 달력') + '</div>'
+      + '<div class="hi-date">' + fmtStamp(h.savedAt) + ' 저장</div></div>';
+    const btns = document.createElement('div'); btns.className = 'hi-btns';
+    const bl = document.createElement('button'); bl.className = 'load'; bl.textContent = '불러오기';
+    bl.addEventListener('click', () => { if(restore(h.data)){ refreshTitle(); render(); } });
+    const bd = document.createElement('button'); bd.textContent = '삭제';
+    bd.addEventListener('click', () => { saveHistory(loadHistory().filter(x => x.id !== h.id)); renderHistory(); });
+    btns.appendChild(bl); btns.appendChild(bd); div.appendChild(btns);
+    wrap.appendChild(div);
+  });
+}
+document.getElementById('btnExportJson').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(serialize(), null, 2)], {type: 'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (document.getElementById('inpTitle').value || '배송달력') + '_작업.json';
+  document.body.appendChild(a); a.click(); a.remove();
+});
+document.getElementById('fileImportJson').addEventListener('change', (e) => {
+  const f = e.target.files[0]; if(!f) return;
+  const rd = new FileReader();
+  rd.onload = () => { try{ if(restore(JSON.parse(rd.result))){ refreshTitle(); render(); } }catch(err){ alert('작업 파일을 읽지 못했습니다.'); } };
+  rd.readAsText(f); e.target.value = '';
+});
+document.getElementById('btnNewWork').addEventListener('click', () => {
+  if(!confirm('현재 작업 내용을 지우고 새로 시작할까요? (저장 기록은 남습니다)')) return;
+  state.marks = {}; state.ranges = []; state.weeksOn = {}; state.span = 1;
+  document.getElementById('btnSpan1').classList.add('active'); document.getElementById('btnSpan2').classList.remove('active');
+  document.getElementById('chkAutoNotice').checked = true; document.getElementById('inpNotice').disabled = true;
+  document.getElementById('inpTitle').value = ''; refreshTitle();
+  try{ localStorage.removeItem(LS_DRAFT); }catch(e){}
+  render();
+});
+
 /* --- 모드 버튼 --- */
 document.querySelectorAll('.mode-btn').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -2314,6 +2440,7 @@ function render(){
   });
   renderRangeList();
   renderHolidayCards();
+  autosave();
 }
 
 /* --- 내보내기 --- */
@@ -2326,6 +2453,14 @@ async function exportImage(type){
   });
   const mime = type === 'jpg' ? 'image/jpeg' : 'image/png';
   const url = canvas.toDataURL(mime, 0.95);
+  // 기록용 작은 썸네일
+  try{
+    const tc = document.createElement('canvas');
+    const tw = 180, th = Math.round(canvas.height * tw / canvas.width);
+    tc.width = tw; tc.height = th;
+    tc.getContext('2d').drawImage(canvas, 0, 0, tw, th);
+    addHistory(tc.toDataURL('image/jpeg', 0.6));
+  }catch(e){ addHistory(''); }
   const ms = monthsInRange();
   const fname = state.year + '년' + ms.map(x => (x.m+1) + '월').join('_') + '_배송달력.' + type;
 
@@ -2343,8 +2478,16 @@ async function exportImage(type){
 document.getElementById('btnPng').addEventListener('click', () => exportImage('png'));
 document.getElementById('btnJpg').addEventListener('click', () => exportImage('jpg'));
 
-refreshTitle();
-render();
+(function init(){
+  let restored = false;
+  try{ const raw = localStorage.getItem(LS_DRAFT); if(raw) restored = restore(JSON.parse(raw)); }catch(e){}
+  if(restored && (Object.keys(state.marks).length || state.ranges.length)){
+    document.getElementById('restoredNote').style.display = 'block';
+  }
+  refreshTitle();
+  renderHistory();
+  render();
+})();
 </script>
 </body>
 </html>
