@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-신화 업무 도구 통합 앱  v2.6
+신화 업무 도구 통합 앱  v2.7
  - 거래처원장 비교 (서식 자동 인식 · 일자별 대조)
  - 상품 중량 및 옵션가 자동 생성기
  - 배송 달력 배너 생성기
+
+[v2.7 변경사항]
+ · 배송 달력: 다음 달을 따로 떼지 않고 한 주 안에 이어서 표시 — 12/27 … 12/31, 1/1, 1/2 가 같은 줄.
+   다음 달 날짜는 '1/1' 형식으로 색을 달리해 구분. 주 선택도 '12/27 ~ 1/2' 처럼 연속 주 기준.
 
 [v2.6 변경사항]
  · 배송 달력: 표시 기간을 「이번 달만 / 다음 달까지 이어서」 버튼으로 바꿔 눈에 띄게 하고,
@@ -110,7 +114,7 @@ import os
 import shutil
 import sys
 
-APP_VERSION = "v2.6"
+APP_VERSION = "v2.7"
 
 
 def _archive_old_versions():
@@ -1786,19 +1790,16 @@ td.st-allcut .num{background:var(--allcut); color:#fff; font-weight:700;}
 .tag.allcut{color:var(--allcut);}
 .tag .sub{display:block; font-size:8.5px; font-weight:700; letter-spacing:-0.03em; margin-top:1px; opacity:.9;}
 
-.cal-grid tr.month-row td{height:auto; padding:18px 0 6px; border-top:none; cursor:default; text-align:left;}
-.cal-grid tr.month-row td .month-label{
-  display:inline-block; font-size:15px; font-weight:800; color:var(--b-accent);
-  border-left:4px solid var(--b-accent); padding-left:10px; letter-spacing:-0.01em;
-}
-.cal-grid tr.month-row + tr td{border-top:1px solid var(--line);}
+.num.nm{width:auto; min-width:38px; padding:0 9px; border-radius:19px; font-size:15px; letter-spacing:-0.02em;}
+td.next-month .num{color:var(--b-accent);}
+td.sun.next-month .num{color:var(--off);}
+td.st-off .num.nm::before, td.st-off .num.nm::after{width:56px;}
 .span-btns{display:grid; grid-template-columns:1fr 1fr; gap:6px;}
 .span-btn{
   padding:11px 6px; border-radius:9px; border:1.5px solid var(--line); background:#fff;
   font-size:13px; font-weight:700; cursor:pointer; font-family:inherit; transition:all .12s;
 }
 .span-btn.active{border-color:var(--accent); background:#e7efe9; color:var(--accent);}
-.week-month{font-size:12px; font-weight:800; color:var(--accent); margin:8px 0 2px;}
 .b-foot{
   padding:20px 44px 30px; background:var(--b-paper);
   font-size:13.5px; line-height:1.65; color:#55554e; white-space:pre-wrap;
@@ -1859,7 +1860,7 @@ td.st-allcut .num{background:var(--allcut); color:#fff; font-weight:700;}
           <button class="span-btn active" id="btnSpan1">이번 달만</button>
           <button class="span-btn" id="btnSpan2">다음 달까지 이어서</button>
         </div>
-        <p class="hint" id="spanHint">연말·설처럼 연휴가 달을 넘어가면 <b>다음 달까지 이어서</b>를 누르세요. 달력 아래에 다음 달이 붙고, 거기에도 표시를 찍을 수 있습니다.</p>
+        <p class="hint" id="spanHint">연말·설처럼 연휴가 달을 넘어가면 <b>다음 달까지 이어서</b>를 누르세요. 12월 27일 다음 칸에 1/1, 1/2 … 로 자연스럽게 이어집니다.</p>
       </div>
 
       <div class="panel">
@@ -2068,6 +2069,29 @@ function buildWeeks(y, m){
   if(week.length){ while(week.length < 7) week.push(0); weeks.push(week); }
   return weeks;
 }
+/* 범위 전체(시작 달 1일 ~ 마지막 달 말일)를 일~토 연속 주로 자른다. 셀 = {y,m,d} 또는 null */
+function buildRangeWeeks(){
+  const ms = monthsInRange();
+  const a = ms[0], b = ms[ms.length-1];
+  const start = new Date(a.y, a.m, 1);
+  const end = new Date(b.y, b.m + 1, 0);
+  const weeks = [];
+  let week = new Array(start.getDay()).fill(null);
+  for(let t = new Date(start); t <= end; t.setDate(t.getDate() + 1)){
+    week.push({y: t.getFullYear(), m: t.getMonth(), d: t.getDate()});
+    if(week.length === 7){ weeks.push(week); week = []; }
+  }
+  if(week.length){ while(week.length < 7) week.push(null); weeks.push(week); }
+  return weeks;
+}
+function rangeKey(){ return state.year + '-' + state.month + '-' + state.span; }
+function getRangeWeeksOn(weekCount){
+  const k = rangeKey();
+  if(!state.weeksOn[k] || state.weeksOn[k].length !== weekCount){
+    state.weeksOn[k] = new Array(weekCount).fill(true);
+  }
+  return state.weeksOn[k];
+}
 function getWeeksOn(y, m, weekCount){
   const k = mKey(y, m);
   if(!state.weeksOn[k] || state.weeksOn[k].length !== weekCount){
@@ -2114,31 +2138,25 @@ function render(){
   }
   document.getElementById('bNotice').textContent = document.getElementById('inpNotice').value || '';
 
-  /* --- 주 선택 체크박스 (달별) --- */
+  /* --- 주 선택 체크박스 (범위 전체 연속 주) --- */
+  const rweeks = buildRangeWeeks();
+  const ron = getRangeWeeksOn(rweeks.length);
   const wl = document.getElementById('weekList');
   wl.innerHTML = '';
-  ms.forEach(({y, m}) => {
-    const weeks = buildWeeks(y, m);
-    const on = getWeeksOn(y, m, weeks.length);
-    if(ms.length > 1){
-      const h = document.createElement('div');
-      h.className = 'week-month'; h.textContent = (m+1) + '월';
-      wl.appendChild(h);
-    }
-    weeks.forEach((week, i) => {
-      const daysIn = week.filter(d => d > 0);
-      const range = (m+1) + '/' + daysIn[0] + ' ~ ' + (m+1) + '/' + daysIn[daysIn.length-1];
-      const item = document.createElement('label');
-      item.className = 'week-item' + (on[i] ? ' on' : '');
-      const cb = document.createElement('input');
-      cb.type = 'checkbox'; cb.checked = on[i];
-      cb.addEventListener('change', () => { on[i] = cb.checked; render(); });
-      item.appendChild(cb);
-      const span = document.createElement('span');
-      span.textContent = (i+1) + '주차  (' + range + ')';
-      item.appendChild(span);
-      wl.appendChild(item);
-    });
+  rweeks.forEach((week, i) => {
+    const cells = week.filter(c => c);
+    const f = cells[0], l = cells[cells.length-1];
+    const range = (f.m+1) + '/' + f.d + ' ~ ' + (l.m+1) + '/' + l.d;
+    const item = document.createElement('label');
+    item.className = 'week-item' + (ron[i] ? ' on' : '');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = ron[i];
+    cb.addEventListener('change', () => { ron[i] = cb.checked; render(); });
+    item.appendChild(cb);
+    const span = document.createElement('span');
+    span.textContent = (i+1) + '주차  (' + range + ')';
+    item.appendChild(span);
+    wl.appendChild(item);
   });
 
   /* --- 범례: 실제 사용된 표시만 노출 --- */
@@ -2155,39 +2173,32 @@ function render(){
     legend.appendChild(div);
   });
 
-  /* --- 달력 (범위의 각 달, 선택된 주만) --- */
+  /* --- 달력 (범위 전체를 연속으로, 선택된 주만) --- */
   const body = document.getElementById('calBody');
   body.innerHTML = '';
-  ms.forEach(({y, m}, mi) => {
-    const weeks = buildWeeks(y, m);
-    const on = getWeeksOn(y, m, weeks.length);
-    if(ms.length > 1){
-      const tr = document.createElement('tr'); tr.className = 'month-row';
-      const td = document.createElement('td'); td.colSpan = 7;
-      td.innerHTML = '<span class="month-label">' + (m+1) + '월</span>';
-      tr.appendChild(td); body.appendChild(tr);
-    }
-    weeks.forEach((week, i) => {
-      if(!on[i]) return;
-      const tr = document.createElement('tr');
-      week.forEach((d, dow) => {
-        const td = document.createElement('td');
-        if(d === 0){ td.className = 'empty'; tr.appendChild(td); return; }
-        if(dow === 0) td.classList.add('sun');
-        const st = state.marks[keyOf(y, m, d)];
-        if(st) td.classList.add('st-' + st);
-        let html = '<span class="num">' + d + '</span>';
-        if(st){
-          html += '<span class="tag ' + st + '">' + MARK_DEF[st].tag
-                + (MARK_DEF[st].sub ? '<span class="sub">' + MARK_DEF[st].sub + '</span>' : '')
-                + '</span>';
-        }
-        td.innerHTML = html;
-        td.addEventListener('click', () => onDayClick(y, m, d));
-        tr.appendChild(td);
-      });
-      body.appendChild(tr);
+  const firstM = ms[0].m;
+  rweeks.forEach((week, i) => {
+    if(!ron[i]) return;
+    const tr = document.createElement('tr');
+    week.forEach((c, dow) => {
+      const td = document.createElement('td');
+      if(!c){ td.className = 'empty'; tr.appendChild(td); return; }
+      if(dow === 0) td.classList.add('sun');
+      if(c.m !== firstM) td.classList.add('next-month');
+      const st = state.marks[keyOf(c.y, c.m, c.d)];
+      if(st) td.classList.add('st-' + st);
+      const label = (c.m !== firstM) ? (c.m+1) + '/' + c.d : String(c.d);
+      let html = '<span class="num' + (c.m !== firstM ? ' nm' : '') + '">' + label + '</span>';
+      if(st){
+        html += '<span class="tag ' + st + '">' + MARK_DEF[st].tag
+              + (MARK_DEF[st].sub ? '<span class="sub">' + MARK_DEF[st].sub + '</span>' : '')
+              + '</span>';
+      }
+      td.innerHTML = html;
+      td.addEventListener('click', () => onDayClick(c.y, c.m, c.d));
+      tr.appendChild(td);
     });
+    body.appendChild(tr);
   });
 }
 
