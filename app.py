@@ -1,9 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-신화 업무 도구 통합 앱  v2.4
+신화 업무 도구 통합 앱  v2.5
  - 거래처원장 비교 (서식 자동 인식 · 일자별 대조)
  - 상품 중량 및 옵션가 자동 생성기
  - 배송 달력 배너 생성기
+
+[v2.5 변경사항]
+ · 배송 달력: 「다음 달까지 이어서 표시」 옵션 — 연말·설처럼 달이 넘어가는 연휴를 한 배너에.
+   달 사이에 '1월' 구분 줄, 주 선택도 달별로, 머리글은 '12–1월 / DECEMBER 2026 – JANUARY 2027'.
+ · 하단 문구 자동 생성을 날짜순으로 재작성 — 마지막 발송·발송 X·재개가 여러 번이어도
+   "12/23(수) 13시까지 주문 → 당일 발송 · 12/24(목)~12/27(일) 택배 발송 없음 · 12/28(월)부터 발송 재개 · …"
+   순서대로 정확히 나열. (이전에는 마지막 발송일·재개일을 하나씩만 골라 순서가 틀어짐)
 
 [v2.4 변경사항]
  · 배송 달력 표시 모드를 고객 관점으로 재정리 —
@@ -99,7 +106,7 @@ import os
 import shutil
 import sys
 
-APP_VERSION = "v2.4"
+APP_VERSION = "v2.5"
 
 
 def _archive_old_versions():
@@ -1775,6 +1782,13 @@ td.st-allcut .num{background:var(--allcut); color:#fff; font-weight:700;}
 .tag.allcut{color:var(--allcut);}
 .tag .sub{display:block; font-size:8.5px; font-weight:700; letter-spacing:-0.03em; margin-top:1px; opacity:.9;}
 
+.cal-grid tr.month-row td{height:auto; padding:18px 0 6px; border-top:none; cursor:default; text-align:left;}
+.cal-grid tr.month-row td .month-label{
+  display:inline-block; font-size:15px; font-weight:800; color:var(--b-accent);
+  border-left:4px solid var(--b-accent); padding-left:10px; letter-spacing:-0.01em;
+}
+.cal-grid tr.month-row + tr td{border-top:1px solid var(--line);}
+.week-month{font-size:12px; font-weight:800; color:var(--accent); margin:8px 0 2px;}
 .b-foot{
   padding:20px 44px 30px; background:var(--b-paper);
   font-size:13.5px; line-height:1.65; color:#55554e; white-space:pre-wrap;
@@ -1804,6 +1818,9 @@ td.st-allcut .num{background:var(--allcut); color:#fff; font-weight:700;}
               <select id="selMonth"></select>
             </div>
           </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#555;margin-top:8px;cursor:pointer">
+            <input type="checkbox" id="chkNextMonth"> 다음 달까지 이어서 표시 (연말·설 연휴처럼 달이 넘어갈 때)
+          </label>
         </div>
         <div class="field-group">
           <label class="field">제목</label>
@@ -1860,7 +1877,7 @@ td.st-allcut .num{background:var(--allcut); color:#fff; font-weight:700;}
           <div class="en" id="bEn"></div>
           <div class="month-line">
             <span class="month-num" id="bMonthNum"></span>
-            <span class="month-unit">월</span>
+            <span class="month-unit" id="bMonthUnit">월</span>
           </div>
           <div class="title" id="bTitle"></div>
           <div class="stamp"><span class="s-small">NOTICE</span><span>배송<br>안내</span></div>
@@ -1898,15 +1915,29 @@ const MARK_DEF = {
   resume: {label:'발송 재개',                        tag:'발송 재개', sub:'이후 주문 순차 발송'},
   allcut: {label:'연휴 전 마지막 발송일 (13시 주문까지)', tag:'마지막 발송', sub:'13시 주문까지'},
 };
+const DOW_KO = ['일','월','화','수','목','금','토'];
 
 const state = {
   year: new Date().getFullYear(),
-  month: new Date().getMonth(), // 0-based
-  mode: 'off',
+  month: new Date().getMonth(), // 0-based, 시작 월
+  span: 1,                      // 표시할 달 수 (1 또는 2)
+  mode: 'allcut',
   theme: 0,
   marks: {},        // "YYYY-M-D" -> off|resume|allcut
   weeksOn: {},      // "YYYY-M" -> [true,...] 주별 표시 여부
 };
+
+/* 표시 범위의 (년,월) 목록 */
+function monthsInRange(){
+  const out = [];
+  for(let i = 0; i < state.span; i++){
+    const dt = new Date(state.year, state.month + i, 1);
+    out.push({y: dt.getFullYear(), m: dt.getMonth()});
+  }
+  return out;
+}
+function keyOf(y, m, d){ return y + '-' + m + '-' + d; }
+function mKey(y, m){ return y + '-' + m; }
 
 /* --- 셀렉트 초기화 --- */
 const selYear = document.getElementById('selYear');
@@ -1925,12 +1956,19 @@ for(let m = 0; m < 12; m++){
 selYear.value = state.year;
 selMonth.value = state.month;
 
-selYear.addEventListener('change', () => { state.year = +selYear.value; render(); });
-selMonth.addEventListener('change', () => {
-  state.month = +selMonth.value;
+function defaultTitle(){
+  const ms = monthsInRange();
+  return ms.length === 1 ? (ms[0].m+1) + '월 배송 일정 안내'
+                         : (ms[0].m+1) + '월~' + (ms[1].m+1) + '월 배송 일정 안내';
+}
+function refreshTitle(){
   const t = document.getElementById('inpTitle');
-  if(/^\d+월 배송 일정 안내$/.test(t.value)) t.value = (state.month+1) + '월 배송 일정 안내';
-  render();
+  if(/^\d+월(~\d+월)? 배송 일정 안내$/.test(t.value) || !t.value) t.value = defaultTitle();
+}
+selYear.addEventListener('change', () => { state.year = +selYear.value; refreshTitle(); render(); });
+selMonth.addEventListener('change', () => { state.month = +selMonth.value; refreshTitle(); render(); });
+document.getElementById('chkNextMonth').addEventListener('change', (e) => {
+  state.span = e.target.checked ? 2 : 1; refreshTitle(); render();
 });
 
 document.getElementById('inpTitle').addEventListener('input', render);
@@ -1941,32 +1979,31 @@ document.getElementById('chkAutoNotice').addEventListener('change', () => {
 });
 document.getElementById('inpNotice').disabled = true;
 
-const DOW_KO = ['일','월','화','수','목','금','토'];
-function fmtDay(d){ return (state.month+1) + '/' + d + '(' + DOW_KO[new Date(state.year, state.month, d).getDay()] + ')'; }
-function datesOf(type){
+/* --- 안내 문구 자동 생성 (표시 범위 전체, 날짜순) --- */
+function fmtDate(y, m, d){ return (m+1) + '/' + d + '(' + DOW_KO[new Date(y, m, d).getDay()] + ')'; }
+function allEvents(){
+  const inRange = new Set(monthsInRange().map(x => mKey(x.y, x.m)));
   return Object.entries(state.marks)
-    .filter(([k,v]) => v === type && k.startsWith(monthKey() + '-'))
-    .map(([k]) => +k.split('-')[2]).sort((a,b) => a-b);
-}
-function rangeText(days){
-  if(!days.length) return '';
-  // 연속 구간은 "25(목)~27(토)" 로 묶고, 떨어진 날은 쉼표로
-  const parts = []; let s = days[0], p = days[0];
-  for(let i = 1; i <= days.length; i++){
-    const d = days[i];
-    if(d === p + 1){ p = d; continue; }
-    parts.push(s === p ? fmtDay(s) : fmtDay(s) + '~' + fmtDay(p));
-    s = p = d;
-  }
-  return parts.join(', ');
+    .map(([k, v]) => { const [y, m, d] = k.split('-').map(Number); return {y, m, d, v, t: new Date(y, m, d).getTime()}; })
+    .filter(e => inRange.has(mKey(e.y, e.m)))
+    .sort((a, b) => a.t - b.t);
 }
 function autoNotice(){
-  const last = datesOf('allcut'), off = datesOf('off'), res = datesOf('resume');
+  const ev = allEvents();
+  if(!ev.length) return '연휴 기간 주문 건은 발송 재개일부터 순차 발송됩니다. 신선식품 특성상 발송 일정을 꼭 확인해 주세요.';
   const seg = [];
-  if(last.length) seg.push(fmtDay(last[last.length-1]) + ' 13시까지 주문 → 당일 발송');
-  if(off.length)  seg.push(rangeText(off) + ' 택배 발송 없음');
-  if(res.length)  seg.push('이후 주문은 ' + fmtDay(res[0]) + '부터 순차 발송됩니다');
-  if(!seg.length) return '연휴 기간 주문 건은 발송 재개일부터 순차 발송됩니다. 신선식품 특성상 발송 일정을 꼭 확인해 주세요.';
+  let i = 0;
+  while(i < ev.length){
+    const e = ev[i];
+    if(e.v === 'allcut'){ seg.push(fmtDate(e.y, e.m, e.d) + ' 13시까지 주문 → 당일 발송'); i++; continue; }
+    if(e.v === 'resume'){ seg.push(fmtDate(e.y, e.m, e.d) + '부터 발송 재개'); i++; continue; }
+    // off: 연속 구간 묶기
+    let j = i;
+    while(j + 1 < ev.length && ev[j+1].v === 'off' && ev[j+1].t - ev[j].t === 86400000) j++;
+    const a = ev[i], b = ev[j];
+    seg.push((i === j ? fmtDate(a.y, a.m, a.d) : fmtDate(a.y, a.m, a.d) + '~' + fmtDate(b.y, b.m, b.d)) + ' 택배 발송 없음');
+    i = j + 1;
+  }
   return seg.join(' · ') + '.';
 }
 
@@ -1993,13 +2030,10 @@ THEMES.forEach((t, i) => {
   themeWrap.appendChild(b);
 });
 
-function keyOf(d){ return state.year + '-' + state.month + '-' + d; }
-function monthKey(){ return state.year + '-' + state.month; }
-
-/* 이 달의 주 배열 생성: [[날짜 or 0(빈칸) × 7], ...] */
-function buildWeeks(){
-  const first = new Date(state.year, state.month, 1).getDay();
-  const days = new Date(state.year, state.month + 1, 0).getDate();
+/* 한 달의 주 배열: [[날짜 or 0(빈칸) × 7], ...] */
+function buildWeeks(y, m){
+  const first = new Date(y, m, 1).getDay();
+  const days = new Date(y, m + 1, 0).getDate();
   const weeks = [];
   let week = new Array(first).fill(0);
   for(let d = 1; d <= days; d++){
@@ -2009,17 +2043,15 @@ function buildWeeks(){
   if(week.length){ while(week.length < 7) week.push(0); weeks.push(week); }
   return weeks;
 }
-
-function getWeeksOn(weekCount){
-  const k = monthKey();
+function getWeeksOn(y, m, weekCount){
+  const k = mKey(y, m);
   if(!state.weeksOn[k] || state.weeksOn[k].length !== weekCount){
     state.weeksOn[k] = new Array(weekCount).fill(true);
   }
   return state.weeksOn[k];
 }
-
-function onDayClick(d){
-  const k = keyOf(d);
+function onDayClick(y, m, d){
+  const k = keyOf(y, m, d);
   if(state.mode === 'erase'){ delete state.marks[k]; }
   else if(state.marks[k] === state.mode){ delete state.marks[k]; }
   else { state.marks[k] = state.mode; }
@@ -2033,44 +2065,57 @@ function render(){
   banner.style.setProperty('--b-paper', t.paper);
   banner.style.setProperty('--b-accent-text', t.text);
 
-  document.getElementById('bEn').textContent = MONTH_EN[state.month] + ' ' + state.year + ' · DELIVERY CALENDAR';
-  document.getElementById('bMonthNum').textContent = state.month + 1;
+  const ms = monthsInRange();
+  if(ms.length === 1){
+    document.getElementById('bEn').textContent = MONTH_EN[ms[0].m] + ' ' + ms[0].y + ' · DELIVERY CALENDAR';
+    document.getElementById('bMonthNum').textContent = ms[0].m + 1;
+    document.getElementById('bMonthUnit').textContent = '월';
+  }else{
+    const a = ms[0], b = ms[1];
+    document.getElementById('bEn').textContent = MONTH_EN[a.m] + ' ' + a.y + ' – ' + MONTH_EN[b.m] + ' ' + b.y + ' · DELIVERY CALENDAR';
+    document.getElementById('bMonthNum').textContent = (a.m + 1) + '–' + (b.m + 1);
+    document.getElementById('bMonthUnit').textContent = '월';
+  }
   document.getElementById('bTitle').textContent = document.getElementById('inpTitle').value || '';
   if(document.getElementById('chkAutoNotice').checked){
     document.getElementById('inpNotice').value = autoNotice();
   }
   document.getElementById('bNotice').textContent = document.getElementById('inpNotice').value || '';
 
-  const weeks = buildWeeks();
-  const on = getWeeksOn(weeks.length);
-
-  /* --- 주 선택 체크박스 --- */
+  /* --- 주 선택 체크박스 (달별) --- */
   const wl = document.getElementById('weekList');
   wl.innerHTML = '';
-  weeks.forEach((week, i) => {
-    const daysIn = week.filter(d => d > 0);
-    const range = (state.month+1) + '/' + daysIn[0] + ' ~ ' + (state.month+1) + '/' + daysIn[daysIn.length-1];
-    const item = document.createElement('label');
-    item.className = 'week-item' + (on[i] ? ' on' : '');
-    const cb = document.createElement('input');
-    cb.type = 'checkbox'; cb.checked = on[i];
-    cb.addEventListener('change', () => { on[i] = cb.checked; render(); });
-    item.appendChild(cb);
-    const span = document.createElement('span');
-    span.textContent = (i+1) + '주차  (' + range + ')';
-    item.appendChild(span);
-    wl.appendChild(item);
+  ms.forEach(({y, m}) => {
+    const weeks = buildWeeks(y, m);
+    const on = getWeeksOn(y, m, weeks.length);
+    if(ms.length > 1){
+      const h = document.createElement('div');
+      h.className = 'week-month'; h.textContent = (m+1) + '월';
+      wl.appendChild(h);
+    }
+    weeks.forEach((week, i) => {
+      const daysIn = week.filter(d => d > 0);
+      const range = (m+1) + '/' + daysIn[0] + ' ~ ' + (m+1) + '/' + daysIn[daysIn.length-1];
+      const item = document.createElement('label');
+      item.className = 'week-item' + (on[i] ? ' on' : '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = on[i];
+      cb.addEventListener('change', () => { on[i] = cb.checked; render(); });
+      item.appendChild(cb);
+      const span = document.createElement('span');
+      span.textContent = (i+1) + '주차  (' + range + ')';
+      item.appendChild(span);
+      wl.appendChild(item);
+    });
   });
 
   /* --- 범례: 실제 사용된 표시만 노출 --- */
-  const used = new Set(Object.entries(state.marks)
-    .filter(([k]) => k.startsWith(monthKey() + '-'))
-    .map(([,v]) => v));
+  const used = new Set(allEvents().map(e => e.v));
   const legend = document.getElementById('bLegend');
   legend.innerHTML = '';
   const order = ['allcut','off','resume'];
   const showTypes = order.filter(x => used.has(x));
-  const finalTypes = showTypes.length ? showTypes : order; // 표시 전엔 전체 안내
+  const finalTypes = showTypes.length ? showTypes : order;
   finalTypes.forEach(type => {
     const div = document.createElement('div');
     div.className = 'item';
@@ -2078,29 +2123,39 @@ function render(){
     legend.appendChild(div);
   });
 
-  /* --- 달력 (선택된 주만) --- */
+  /* --- 달력 (범위의 각 달, 선택된 주만) --- */
   const body = document.getElementById('calBody');
   body.innerHTML = '';
-  weeks.forEach((week, i) => {
-    if(!on[i]) return;
-    const tr = document.createElement('tr');
-    week.forEach((d, dow) => {
-      const td = document.createElement('td');
-      if(d === 0){ td.className = 'empty'; tr.appendChild(td); return; }
-      if(dow === 0) td.classList.add('sun');
-      const st = state.marks[keyOf(d)];
-      if(st) td.classList.add('st-' + st);
-      let html = '<span class="num">' + d + '</span>';
-      if(st){
-        html += '<span class="tag ' + st + '">' + MARK_DEF[st].tag
-              + (MARK_DEF[st].sub ? '<span class="sub">' + MARK_DEF[st].sub + '</span>' : '')
-              + '</span>';
-      }
-      td.innerHTML = html;
-      td.addEventListener('click', () => onDayClick(d));
-      tr.appendChild(td);
+  ms.forEach(({y, m}, mi) => {
+    const weeks = buildWeeks(y, m);
+    const on = getWeeksOn(y, m, weeks.length);
+    if(ms.length > 1){
+      const tr = document.createElement('tr'); tr.className = 'month-row';
+      const td = document.createElement('td'); td.colSpan = 7;
+      td.innerHTML = '<span class="month-label">' + (m+1) + '월</span>';
+      tr.appendChild(td); body.appendChild(tr);
+    }
+    weeks.forEach((week, i) => {
+      if(!on[i]) return;
+      const tr = document.createElement('tr');
+      week.forEach((d, dow) => {
+        const td = document.createElement('td');
+        if(d === 0){ td.className = 'empty'; tr.appendChild(td); return; }
+        if(dow === 0) td.classList.add('sun');
+        const st = state.marks[keyOf(y, m, d)];
+        if(st) td.classList.add('st-' + st);
+        let html = '<span class="num">' + d + '</span>';
+        if(st){
+          html += '<span class="tag ' + st + '">' + MARK_DEF[st].tag
+                + (MARK_DEF[st].sub ? '<span class="sub">' + MARK_DEF[st].sub + '</span>' : '')
+                + '</span>';
+        }
+        td.innerHTML = html;
+        td.addEventListener('click', () => onDayClick(y, m, d));
+        tr.appendChild(td);
+      });
+      body.appendChild(tr);
     });
-    body.appendChild(tr);
   });
 }
 
@@ -2114,7 +2169,8 @@ async function exportImage(type){
   });
   const mime = type === 'jpg' ? 'image/jpeg' : 'image/png';
   const url = canvas.toDataURL(mime, 0.95);
-  const fname = state.year + '년' + (state.month+1) + '월_배송달력.' + type;
+  const ms = monthsInRange();
+  const fname = state.year + '년' + ms.map(x => (x.m+1) + '월').join('_') + '_배송달력.' + type;
 
   // 결과 이미지를 화면에도 표시 (iframe 등 자동 다운로드가 막힌 환경 대비)
   const img = document.getElementById('resultImg');
@@ -2130,7 +2186,7 @@ async function exportImage(type){
 document.getElementById('btnPng').addEventListener('click', () => exportImage('png'));
 document.getElementById('btnJpg').addEventListener('click', () => exportImage('jpg'));
 
-document.getElementById('inpTitle').value = (new Date().getMonth()+1) + '월 배송 일정 안내';
+refreshTitle();
 render();
 </script>
 </body>
