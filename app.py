@@ -1,9 +1,25 @@
 # -*- coding: utf-8 -*-
 """
-신화 업무 도구 통합 앱  v2.1
+신화 업무 도구 통합 앱  v2.4
  - 거래처원장 비교 (서식 자동 인식 · 일자별 대조)
  - 상품 중량 및 옵션가 자동 생성기
  - 배송 달력 배너 생성기
+
+[v2.4 변경사항]
+ · 배송 달력 표시 모드를 고객 관점으로 재정리 —
+   「택배 발송 X」(빨간 X) / 「연휴 전 마지막 발송일 (13시 주문까지)」 / 「발송 재개」.
+   13시 출고 모드는 마지막 발송일에 합침 ('마지막 발송 / 13시 주문까지' 두 줄 표시).
+ · 하단 안내 문구 자동 생성 — 찍은 표시로 "12/24(수) 13시까지 주문 → 당일 발송 ·
+   12/25(목)~12/27(토) 택배 발송 없음 · 이후 주문은 12/28(월)부터 순차 발송됩니다." 를 자동 작성.
+   체크를 끄면 직접 수정 가능.
+
+[v2.3 변경사항]
+ · 배송 달력: 한진택배 전환에 맞춰 오네지역 구분 삭제 — 표시 모드는
+   배송 휴무 / 13시 이전 주문건까지 출고 / 택배 마감 / 택배 발송 재개 / 지우기.
+
+[v2.2 변경사항]
+ · 배송 달력: 「전지역 택배 마감」「오네지역 택배 마감」 표시 모드 복구 (v1.6에서 제거했던 것).
+   날짜 아래 '택배마감 / 전지역' · '택배마감 / 오네지역' 두 줄로 표시, 범례 자동 반영.
 
 [v2.1 변경사항]
  · 어긋난 행 안내 — 기준가와 맞지 않는 행을 품목·중량·현재 옵션가·맞는 옵션가·차이 표로 보여주고
@@ -83,7 +99,7 @@ import os
 import shutil
 import sys
 
-APP_VERSION = "v2.1"
+APP_VERSION = "v2.4"
 
 
 def _archive_old_versions():
@@ -1603,9 +1619,9 @@ BANNER_HTML = r"""<!DOCTYPE html>
 :root{
   --ink:#1c1c1e; --paper:#f5f4f0; --panel:#ffffff; --line:#e4e2db;
   --accent:#0e3b2e;
-  --off:#c0392b; --off-soft:#fdecea;          /* 배송 휴무 */
+  --off:#c0392b; --off-soft:#fdecea;          /* 택배 발송 X */
   --resume:#1f5fbf; --resume-soft:#e8f0fc;    /* 배송 재개 */
-  --cut13:#b45309; --cut13-soft:#fdf0e0;      /* 13시 이전 주문건까지 출고 */
+  --allcut:#7c2d12; --allcut-soft:#fbe7dc;    /* 연휴 전 마지막 발송일 */
 }
 *{box-sizing:border-box; margin:0; padding:0;}
 body{
@@ -1642,7 +1658,7 @@ input[type=text]:focus, select:focus{outline:2px solid var(--accent); outline-of
 }
 .mode-btn.off.active{border-color:var(--off); background:var(--off-soft); color:var(--off);}
 .mode-btn.resume.active{border-color:var(--resume); background:var(--resume-soft); color:var(--resume);}
-.mode-btn.cut13.active{border-color:var(--cut13); background:var(--cut13-soft); color:var(--cut13);}
+.mode-btn.allcut.active{border-color:var(--allcut); background:var(--allcut-soft); color:var(--allcut);}
 .mode-btn.erase.active{border-color:#555; background:#f0f0f0; color:#333;}
 .mode-btn small{display:block; font-size:10.5px; font-weight:600; opacity:.8; margin-top:2px;}
 .hint{font-size:12px; color:#999; margin-top:10px; line-height:1.5;}
@@ -1719,7 +1735,7 @@ input[type=text]:focus, select:focus{outline:2px solid var(--accent); outline-of
 .dot.off::before{transform:translate(-50%,-50%) rotate(45deg);}
 .dot.off::after{transform:translate(-50%,-50%) rotate(-45deg);}
 .dot.resume{background:transparent; border:2.5px solid var(--resume); width:8px; height:8px;}
-.dot.cut13{background:var(--cut13);}
+.dot.allcut{background:var(--allcut);}
 
 .b-cal{padding:26px 44px 8px; background:var(--b-paper);}
 .cal-grid{width:100%; border-collapse:collapse; table-layout:fixed;}
@@ -1749,14 +1765,14 @@ td.st-off .num::before,td.st-off .num::after{
 td.st-off .num::before{transform:translate(-50%,-50%) rotate(45deg);}
 td.st-off .num::after{transform:translate(-50%,-50%) rotate(-45deg);}
 td.st-resume .num{border:2.5px solid var(--resume); color:var(--resume); font-weight:700;}
-td.st-cut13 .num{background:var(--cut13); color:#fff; font-weight:700;}
+td.st-allcut .num{background:var(--allcut); color:#fff; font-weight:700;}
 .tag{
   display:block; font-size:10.5px; font-weight:800; margin-top:4px; letter-spacing:-0.01em;
   line-height:1.2;
 }
 .tag.off{color:var(--off);}
 .tag.resume{color:var(--resume);}
-.tag.cut13{color:var(--cut13);}
+.tag.allcut{color:var(--allcut);}
 .tag .sub{display:block; font-size:8.5px; font-weight:700; letter-spacing:-0.03em; margin-top:1px; opacity:.9;}
 
 .b-foot{
@@ -1770,7 +1786,7 @@ td.st-cut13 .num{background:var(--cut13); color:#fff; font-weight:700;}
 <div class="app">
   <div class="app-head">
     <h1>배송 달력 배너 생성기</h1>
-    <p>날짜를 클릭해 배송 휴무(X)·출고 마감·재개일을 표시하고, 보여줄 주만 골라 PNG/JPG로 내보내세요.</p>
+    <p>날짜를 클릭해 마지막 발송일·발송 X·재개일을 표시하고, 보여줄 주만 골라 PNG/JPG로 내보내세요.</p>
   </div>
 
   <div class="layout">
@@ -1795,16 +1811,19 @@ td.st-cut13 .num{background:var(--cut13); color:#fff; font-weight:700;}
         </div>
         <div class="field-group">
           <label class="field">하단 안내 문구</label>
-          <input type="text" id="inpNotice" value="배송 휴무 기간 주문 건은 배송 재개일부터 순차 발송됩니다. 신선식품 특성상 발송 일정을 꼭 확인해 주세요.">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#555;margin-bottom:6px;cursor:pointer">
+            <input type="checkbox" id="chkAutoNotice" checked> 달력 표시로 문구 자동 생성 (끄면 직접 수정 가능)
+          </label>
+          <input type="text" id="inpNotice" value="연휴 기간 주문 건은 발송 재개일부터 순차 발송됩니다. 신선식품 특성상 발송 일정을 꼭 확인해 주세요.">
         </div>
       </div>
 
       <div class="panel">
         <h2>날짜 표시 모드</h2>
         <div class="mode-btns">
-          <button class="mode-btn off active" data-mode="off">배송 휴무</button>
-          <button class="mode-btn resume" data-mode="resume">배송 재개</button>
-          <button class="mode-btn cut13" data-mode="cut13">13시 이전 주문건까지 출고</button>
+          <button class="mode-btn off active" data-mode="off">택배 발송 X</button>
+          <button class="mode-btn resume" data-mode="resume">발송 재개</button>
+          <button class="mode-btn allcut" data-mode="allcut">연휴 전 마지막 발송일<small>(13시 주문까지)</small></button>
           <button class="mode-btn erase" data-mode="erase">지우기</button>
         </div>
         <p class="hint">모드를 선택한 뒤 오른쪽 달력에서 날짜를 클릭하면 표시됩니다. 같은 날짜를 다시 클릭하면 해제됩니다.</p>
@@ -1875,9 +1894,9 @@ const THEMES = [
   {name:'차콜',    accent:'#26262a', paper:'#f7f7f5', text:'#f5f5f2'},
 ];
 const MARK_DEF = {
-  off:    {label:'배송 휴무',        tag:'배송휴무'},
-  resume: {label:'배송 재개일',      tag:'배송재개'},
-  cut13:  {label:'13시 이전 주문건까지 출고', tag:'13시 이전 주문', sub:'당일 출고'},
+  off:    {label:'택배 발송 X',                      tag:'택배발송 X'},
+  resume: {label:'발송 재개',                        tag:'발송 재개', sub:'이후 주문 순차 발송'},
+  allcut: {label:'연휴 전 마지막 발송일 (13시 주문까지)', tag:'마지막 발송', sub:'13시 주문까지'},
 };
 
 const state = {
@@ -1885,7 +1904,7 @@ const state = {
   month: new Date().getMonth(), // 0-based
   mode: 'off',
   theme: 0,
-  marks: {},        // "YYYY-M-D" -> off|resume|cut13
+  marks: {},        // "YYYY-M-D" -> off|resume|allcut
   weeksOn: {},      // "YYYY-M" -> [true,...] 주별 표시 여부
 };
 
@@ -1916,6 +1935,40 @@ selMonth.addEventListener('change', () => {
 
 document.getElementById('inpTitle').addEventListener('input', render);
 document.getElementById('inpNotice').addEventListener('input', render);
+document.getElementById('chkAutoNotice').addEventListener('change', () => {
+  document.getElementById('inpNotice').disabled = document.getElementById('chkAutoNotice').checked;
+  render();
+});
+document.getElementById('inpNotice').disabled = true;
+
+const DOW_KO = ['일','월','화','수','목','금','토'];
+function fmtDay(d){ return (state.month+1) + '/' + d + '(' + DOW_KO[new Date(state.year, state.month, d).getDay()] + ')'; }
+function datesOf(type){
+  return Object.entries(state.marks)
+    .filter(([k,v]) => v === type && k.startsWith(monthKey() + '-'))
+    .map(([k]) => +k.split('-')[2]).sort((a,b) => a-b);
+}
+function rangeText(days){
+  if(!days.length) return '';
+  // 연속 구간은 "25(목)~27(토)" 로 묶고, 떨어진 날은 쉼표로
+  const parts = []; let s = days[0], p = days[0];
+  for(let i = 1; i <= days.length; i++){
+    const d = days[i];
+    if(d === p + 1){ p = d; continue; }
+    parts.push(s === p ? fmtDay(s) : fmtDay(s) + '~' + fmtDay(p));
+    s = p = d;
+  }
+  return parts.join(', ');
+}
+function autoNotice(){
+  const last = datesOf('allcut'), off = datesOf('off'), res = datesOf('resume');
+  const seg = [];
+  if(last.length) seg.push(fmtDay(last[last.length-1]) + ' 13시까지 주문 → 당일 발송');
+  if(off.length)  seg.push(rangeText(off) + ' 택배 발송 없음');
+  if(res.length)  seg.push('이후 주문은 ' + fmtDay(res[0]) + '부터 순차 발송됩니다');
+  if(!seg.length) return '연휴 기간 주문 건은 발송 재개일부터 순차 발송됩니다. 신선식품 특성상 발송 일정을 꼭 확인해 주세요.';
+  return seg.join(' · ') + '.';
+}
 
 /* --- 모드 버튼 --- */
 document.querySelectorAll('.mode-btn').forEach(btn => {
@@ -1983,6 +2036,9 @@ function render(){
   document.getElementById('bEn').textContent = MONTH_EN[state.month] + ' ' + state.year + ' · DELIVERY CALENDAR';
   document.getElementById('bMonthNum').textContent = state.month + 1;
   document.getElementById('bTitle').textContent = document.getElementById('inpTitle').value || '';
+  if(document.getElementById('chkAutoNotice').checked){
+    document.getElementById('inpNotice').value = autoNotice();
+  }
   document.getElementById('bNotice').textContent = document.getElementById('inpNotice').value || '';
 
   const weeks = buildWeeks();
@@ -2012,7 +2068,7 @@ function render(){
     .map(([,v]) => v));
   const legend = document.getElementById('bLegend');
   legend.innerHTML = '';
-  const order = ['off','cut13','resume'];
+  const order = ['allcut','off','resume'];
   const showTypes = order.filter(x => used.has(x));
   const finalTypes = showTypes.length ? showTypes : order; // 표시 전엔 전체 안내
   finalTypes.forEach(type => {
@@ -2089,7 +2145,7 @@ def run_banner():
     with st.expander("💡 사용법 / 저장이 안 될 때", expanded=False):
         st.markdown(
             "1. 왼쪽 패널에서 **연·월·테마·문구**를 설정합니다.  \n"
-            "2. **표시 모드**(배송휴무 / 배송재개 / 13시 이전 주문건까지 출고 / 지우기)를 "
+            "2. **표시 모드**(택배 발송 X / 연휴 전 마지막 발송일(13시 주문까지) / 발송 재개 / 지우기)를 "
             "고른 뒤 달력의 날짜를 클릭합니다.  \n"
             "3. **PNG 저장 / JPG 저장** 버튼을 누르면 이미지가 만들어집니다.  \n\n"
             "🔸 브라우저 보안 정책 때문에 앱 안(iframe)에서는 자동 다운로드가 "
