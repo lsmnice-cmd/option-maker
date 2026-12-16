@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-신화 업무 도구 통합 앱  v2.5
+신화 업무 도구 통합 앱  v2.6
  - 거래처원장 비교 (서식 자동 인식 · 일자별 대조)
  - 상품 중량 및 옵션가 자동 생성기
  - 배송 달력 배너 생성기
+
+[v2.6 변경사항]
+ · 배송 달력: 표시 기간을 「이번 달만 / 다음 달까지 이어서」 버튼으로 바꿔 눈에 띄게 하고,
+   월말(마지막 3일)에 '발송 X'나 '마지막 발송'을 찍으면 다음 달이 자동으로 이어 붙음.
 
 [v2.5 변경사항]
  · 배송 달력: 「다음 달까지 이어서 표시」 옵션 — 연말·설처럼 달이 넘어가는 연휴를 한 배너에.
@@ -106,7 +110,7 @@ import os
 import shutil
 import sys
 
-APP_VERSION = "v2.5"
+APP_VERSION = "v2.6"
 
 
 def _archive_old_versions():
@@ -1788,6 +1792,12 @@ td.st-allcut .num{background:var(--allcut); color:#fff; font-weight:700;}
   border-left:4px solid var(--b-accent); padding-left:10px; letter-spacing:-0.01em;
 }
 .cal-grid tr.month-row + tr td{border-top:1px solid var(--line);}
+.span-btns{display:grid; grid-template-columns:1fr 1fr; gap:6px;}
+.span-btn{
+  padding:11px 6px; border-radius:9px; border:1.5px solid var(--line); background:#fff;
+  font-size:13px; font-weight:700; cursor:pointer; font-family:inherit; transition:all .12s;
+}
+.span-btn.active{border-color:var(--accent); background:#e7efe9; color:var(--accent);}
 .week-month{font-size:12px; font-weight:800; color:var(--accent); margin:8px 0 2px;}
 .b-foot{
   padding:20px 44px 30px; background:var(--b-paper);
@@ -1818,9 +1828,6 @@ td.st-allcut .num{background:var(--allcut); color:#fff; font-weight:700;}
               <select id="selMonth"></select>
             </div>
           </div>
-          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#555;margin-top:8px;cursor:pointer">
-            <input type="checkbox" id="chkNextMonth"> 다음 달까지 이어서 표시 (연말·설 연휴처럼 달이 넘어갈 때)
-          </label>
         </div>
         <div class="field-group">
           <label class="field">제목</label>
@@ -1844,6 +1851,15 @@ td.st-allcut .num{background:var(--allcut); color:#fff; font-weight:700;}
           <button class="mode-btn erase" data-mode="erase">지우기</button>
         </div>
         <p class="hint">모드를 선택한 뒤 오른쪽 달력에서 날짜를 클릭하면 표시됩니다. 같은 날짜를 다시 클릭하면 해제됩니다.</p>
+      </div>
+
+      <div class="panel">
+        <h2>표시 기간</h2>
+        <div class="span-btns">
+          <button class="span-btn active" id="btnSpan1">이번 달만</button>
+          <button class="span-btn" id="btnSpan2">다음 달까지 이어서</button>
+        </div>
+        <p class="hint" id="spanHint">연말·설처럼 연휴가 달을 넘어가면 <b>다음 달까지 이어서</b>를 누르세요. 달력 아래에 다음 달이 붙고, 거기에도 표시를 찍을 수 있습니다.</p>
       </div>
 
       <div class="panel">
@@ -1967,9 +1983,18 @@ function refreshTitle(){
 }
 selYear.addEventListener('change', () => { state.year = +selYear.value; refreshTitle(); render(); });
 selMonth.addEventListener('change', () => { state.month = +selMonth.value; refreshTitle(); render(); });
-document.getElementById('chkNextMonth').addEventListener('change', (e) => {
-  state.span = e.target.checked ? 2 : 1; refreshTitle(); render();
-});
+function setSpan(n, auto){
+  state.span = n;
+  document.getElementById('btnSpan1').classList.toggle('active', n === 1);
+  document.getElementById('btnSpan2').classList.toggle('active', n === 2);
+  const hint = document.getElementById('spanHint');
+  if(auto && n === 2){
+    hint.innerHTML = '월말에 표시를 찍어서 <b>다음 달을 자동으로 이어 붙였습니다.</b> 필요 없으면 <b>이번 달만</b>을 누르세요.';
+  }
+  refreshTitle(); render();
+}
+document.getElementById('btnSpan1').addEventListener('click', () => setSpan(1));
+document.getElementById('btnSpan2').addEventListener('click', () => setSpan(2));
 
 document.getElementById('inpTitle').addEventListener('input', render);
 document.getElementById('inpNotice').addEventListener('input', render);
@@ -2055,6 +2080,13 @@ function onDayClick(y, m, d){
   if(state.mode === 'erase'){ delete state.marks[k]; }
   else if(state.marks[k] === state.mode){ delete state.marks[k]; }
   else { state.marks[k] = state.mode; }
+  // 시작 달의 마지막 3일 안에 '발송 X' 또는 '마지막 발송'을 찍으면 다음 달을 자동으로 이어 붙인다
+  const lastDay = new Date(state.year, state.month + 1, 0).getDate();
+  const st = state.marks[k];
+  if(state.span === 1 && y === state.year && m === state.month && d >= lastDay - 2
+     && (st === 'off' || st === 'allcut')){
+    setSpan(2, true); return;
+  }
   render();
 }
 
