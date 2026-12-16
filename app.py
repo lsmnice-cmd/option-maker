@@ -1921,7 +1921,7 @@ const THEMES = [
 ];
 const MARK_DEF = {
   off:    {label:'택배 발송 X',                      tag:'택배발송 X'},
-  resume: {label:'발송 재개',                        tag:'발송 재개', sub:'이후 주문 순차 발송'},
+  resume: {label:'발송 재개',                        tag:'발송 재개'},
   allcut: {label:'연휴 전 마지막 발송일 (13시 주문까지)', tag:'마지막 발송', sub:'13시 주문까지'},
 };
 const DOW_KO = ['일','월','화','수','목','금','토'];
